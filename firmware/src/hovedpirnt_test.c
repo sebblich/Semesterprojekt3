@@ -10,8 +10,7 @@ int main()
     // For- og baglygterne starter slukket
     PORTD &= ~((1 << PD7) | (1 << PD6));
 
-    while (true)
-    {
+    while (1)    {
         // Tænd for- og baglygterne
         PORTD |= (1 << PD7) | (1 << PD6);
         _delay_ms(3000);
