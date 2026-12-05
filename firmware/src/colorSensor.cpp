@@ -1,5 +1,6 @@
 #ifndef F_CPU
 #define F_CPU 16000000UL
+// #define F_CPU 8000000UL   // ATmega328PB on our PCB: 8 MHz the only change
 #endif
 
 #include <util/delay.h>
@@ -33,7 +34,7 @@ void colorSensor_setup(void) {
 
 
 // Read the light intensity values from the sensor
-static void read_color_data(uint16_t color_values[4]) {
+void read_color_data(uint16_t color_values[4]) {
 
     select_channel(COLOR_SENSOR_CHANNEL);
 
@@ -58,30 +59,27 @@ Color detect_color(void) {
 
     uint16_t color_values[4];
 
-    // Get the colour measurements
     read_color_data(color_values);
 
-    // Separate the clear, red, green and blue values
-    uint16_t clear = color_values[0];
     uint16_t red = color_values[1];
     uint16_t green = color_values[2];
     uint16_t blue = color_values[3];
 
-    // Check if red is the strongest colour
-    if (red > green + 80 && red > blue + 80) {
+    // Detect red if it is clearly stronger than green and blue
+    if (red > green * 1.5f && red > blue * 1.5f) {
         return RED;
     }
 
-    // Check if green is the strongest colour
-    if (green > red && green > blue + 40) {
+    // Detect green if it is clearly stronger than red and blue
+    if (green > red * 1.3f && green > blue * 1.3f) {
         return GREEN;
     }
 
-    // Check if blue is the strongest colour
-    if (blue > red && blue > green) {
+    // Detect blue if it is clearly stronger than red and green
+    if (blue > red * 1.3f && blue > green * 1.3f) {
         return BLUE;
     }
 
-    // No recognised colour was detected
+    // No recognised colour detected
     return UNKNOWN;
 }
