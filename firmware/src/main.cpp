@@ -1,4 +1,276 @@
+<<<<<<< Updated upstream
 #ifndef F_CPU
+=======
+#include <avr/io.h>
+#include <util/delay.h>
+#include <stdio.h>
+#include "motor.h"
+
+
+// Set up UART communication
+static void uart_init(void) {
+
+    UBRR0 = 103;
+    // UBRR0 = (F_CPU / 16UL / 9600UL) - 1;   // 9600 baud: 51 at 8 MHz (was 103 at 16 MHz) last change
+    UCSR0B = (1 << TXEN0) | (1 << RXEN0);
+    UCSR0C = (1 << UCSZ01) | (1 << UCSZ00);
+}
+
+
+// Send messages to Tera Term
+static void uart_send(const char *s) {
+
+    while (*s) {
+
+        while (!(UCSR0A & (1 << UDRE0)));
+
+        UDR0 = *s++;
+    }
+}
+
+
+// Display encoder values
+static void print_encoders(void) {
+
+    char buf[80];
+
+    snprintf(buf, sizeof buf,
+             "Left encoder: %ld\r\n"
+             "Right encoder: %ld\r\n",
+             (long)read_encoder(MOTOR_LEFT),
+             (long)read_encoder(MOTOR_RIGHT));
+
+    uart_send(buf);
+}
+
+
+// Run the motors for a limited time
+static bool run_motors(uint16_t updates) {
+
+    for (uint16_t i = 0; i < updates; i++) {
+
+        // Stop if the user presses s
+        if (UCSR0A & (1 << RXC0)) {
+
+            if (UDR0 == 's') {
+
+                stop_all_motors();
+                return false;
+            }
+        }
+
+        update_motor_power();
+
+        _delay_ms(20);
+    }
+
+    return true;
+}
+
+
+// Display available commands
+static void print_menu(void) {
+
+    uart_send("\r\n--- MOTOR TEST ---\r\n");
+
+    uart_send("1: Left motor\r\n");
+    uart_send("2: Right motor\r\n");
+    uart_send("f: Forward\r\n");
+    uart_send("b: Backward\r\n");
+    uart_send("l: Turn left\r\n");
+    uart_send("r: Turn right\r\n");
+    uart_send("a: Acceleration and deceleration\r\n");
+    uart_send("o: Open gripper\r\n");
+    uart_send("c: Close gripper\r\n");
+    uart_send("u: Raise container\r\n");
+    uart_send("d: Lower container\r\n");
+    uart_send("s: Stop all motors\r\n");
+    uart_send("e: Read encoders\r\n");
+    uart_send("z: Reset encoders\r\n");
+    uart_send("m: Show menu\r\n");
+}
+
+
+// Main program
+int main(void) {
+
+    uart_init();
+
+    uart_send("Program started\r\n");
+
+    motor_setup();
+
+    uart_send("Motor setup completed\r\n");
+
+    print_menu();
+
+    while (1) {
+
+        // Wait for a keyboard command
+        if (1) {
+
+            char command = 'f';
+
+            switch (command) {
+
+                case '1':
+
+                    uart_send("Left motor running\r\n");
+                    set_target_power(MOTOR_LEFT, 30);
+                    run_motors(50);
+
+                    break;
+
+
+                case '2':
+
+                    uart_send("Right motor running\r\n");
+                    set_target_power(MOTOR_RIGHT, 30);
+                    run_motors(50);
+
+                    break;
+
+
+                case 'f':
+
+                    uart_send("Driving forward\r\n");
+                    drive_forward(40);
+                    run_motors(50);
+
+                    break;
+
+
+                case 'b':
+
+                    uart_send("Driving backward\r\n");
+                    drive_backward(40);
+                    run_motors(50);
+
+                    break;
+
+
+                case 'l':
+
+                    uart_send("Turning left\r\n");
+                    turn_left(40);
+                    run_motors(50);
+
+                    break;
+
+
+                case 'r':
+
+                    uart_send("Turning right\r\n");
+                    turn_right(40);
+                    run_motors(50);
+
+                    break;
+
+
+                case 'a':
+
+                    uart_send("Accelerating\r\n");
+                    drive_forward(50);
+
+                    if (run_motors(25)) {
+
+                        uart_send("Decelerating\r\n");
+                        drive_decelerate();
+                        run_motors(10);
+                    }
+
+                    break;
+
+
+                case 'o':
+
+                    uart_send("Opening gripper\r\n");
+                    gripper_open(30);
+                    run_motors(10);
+
+                    break;
+
+
+                case 'c':
+
+                    uart_send("Closing gripper\r\n");
+                    gripper_close(30);
+                    run_motors(10);
+
+                    break;
+
+
+                case 'u':
+
+                    uart_send("Raising container\r\n");
+                    container_raise(30);
+                    run_motors(10);
+
+                    break;
+
+
+                case 'd':
+
+                    uart_send("Lowering container\r\n");
+                    container_lower(30);
+                    run_motors(10);
+
+                    break;
+
+
+                case 's':
+
+                    stop_all_motors();
+                    uart_send("All motors stopped\r\n");
+
+                    continue;
+
+
+                case 'e':
+
+                    print_encoders();
+
+                    continue;
+
+
+                case 'z':
+
+                    reset_encoders();
+                    uart_send("Encoders reset\r\n");
+
+                    continue;
+
+
+                case 'm':
+
+                    print_menu();
+
+                    continue;
+
+
+                default:
+
+                    continue;
+            }
+
+            // Automatically stop after each test
+            stop_all_motors();
+
+            uart_send("Test finished - motors stopped\r\n");
+
+            print_encoders();
+
+            uart_send("--------------------\r\n");
+        }
+
+        _delay_ms(10);
+    }
+}
+
+
+
+/*#ifndef F_CPU
+>>>>>>> Stashed changes
 #define F_CPU 16000000UL
 #endif
 
