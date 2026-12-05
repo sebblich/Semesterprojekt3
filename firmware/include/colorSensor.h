@@ -16,7 +16,7 @@ enum Color {
 
 // Prepare/ setup the colour sensor
 void colorSensor_setup(void);
-
+void read_color_data(uint16_t color_values[4]);
 // Identify the measured colour
 Color detect_color(void);
 
