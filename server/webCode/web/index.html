@@ -6,10 +6,10 @@
 <title>Følg køretøjet</title>
 <style>
   :root { --bg:#f6f7f9; --card:#fff; --ink:#1c2630; --mute:#5b6875; --line:#d9dee4; --accent:#1f6feb; --warn:#b42318; --ok:#127a3e;
-          --okbg:#e6f4ea; --warnbg:#fdecea; --yellow:#f4c20d; --road:#c9d1d9; }
+          --okbg:#e6f4ea; --warnbg:#fdecea; --endcol:#d93025; --road:#8ab4f8; }
   @media (prefers-color-scheme: dark) {
     :root { --bg:#14181d; --card:#1c2229; --ink:#e8ecf0; --mute:#9aa6b2; --line:#2d3640; --accent:#58a6ff; --warn:#ff7b72; --ok:#56d364;
-            --okbg:#12301c; --warnbg:#3a1a17; --yellow:#f4c20d; --road:#3b4652; }
+            --okbg:#12301c; --warnbg:#3a1a17; --endcol:#d93025; --road:#2a5a9e; }
   }
   * { box-sizing: border-box; }
   body { margin:0; font:16px/1.4 system-ui, sans-serif; background:var(--bg); color:var(--ink); }
@@ -49,154 +49,10 @@
     <div class="buttons">
       <button id="start" class="primary" disabled>Start rute</button>
       <button id="stop" disabled>Stop</button>
+      <button id="resume" disabled>Fortsæt</button>
     </div>
   </section>
   <div style="display:grid; gap:12px; align-content:start;">
     <section class="card">
       <h2>Status</h2>
       <dl>
-        <dt>Tilstand</dt><dd id="status">–</dd>
-        <dt>Fremdrift</dt><dd id="progress">–</dd>
-        <dt>Hastighed</dt><dd id="speed">–</dd>
-        <dt>Position</dt><dd id="pos">–</dd>
-        <dt>Forhindring</dt><dd id="obst">–</dd>
-        <dt>Tabte beskeder</dt><dd id="lost">–</dd>
-      </dl>
-    </section>
-    <section class="card">
-      <h2>Hændelser</h2>
-      <ul id="events"><li class="muted">Ingen endnu</li></ul>
-    </section>
-  </div>
-</main>
-<script>
-"use strict";
-const STATUS = { STANDBY:"Standby", TO_PICKUP:"Kører til opsamling", PICKUP:"Samler op",
-  TO_DROPOFF:"Kører mod slutpunktet", DROPOFF:"Afleverer", OBSTACLE:"Forhindring", FAULT:"Fejl" };
-// Hændelser: tekst og om det er en god nyhed (ok) eller en advarsel (warn)
-const EVENT = {
-  PICKUP:       { text:"Affaldet er samlet op", kind:"ok" },
-  END_REACHED:  { text:"Slutpunktet er nået (gul markering)", kind:"ok" },
-  DROPOFF:      { text:"Affaldet er afleveret", kind:"ok" },
-  OBSTACLE:     { text:"Forhindring i vejen", kind:"warn" },
-  FAULT:        { text:"Fejl på køretøjet", kind:"warn" } };
-let track = [], state = null, route = { length_mm: 2000, pickup_mm: 1000 }, online = false;
-let lastEventT = null, busy = false;
-const $ = id => document.getElementById(id);
-const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-
-async function get(url) {
-  const r = await fetch(url, { cache: "no-store" });
-  if (!r.ok) throw new Error(url + " " + r.status);
-  return r.json();
-}
-
-function toast(text, kind) {                                  // beskederne står under hinanden, så ingen går tabt
-  const box = $("toast");
-  const d = document.createElement("div"); d.className = kind; d.textContent = text;
-  box.append(d);
-  while (box.children.length > 3) box.firstChild.remove();    // højst tre ad gangen
-  setTimeout(() => d.remove(), 10000);
-}
-
-async function send(cmd) {
-  busy = true; render();
-  try {
-    const r = await fetch("/api/" + cmd, { method: "POST" });
-    if (!r.ok) {
-      let msg = "Kommandoen blev afvist";
-      try { msg = (await r.json()).error || msg; } catch (e) {}
-      toast(msg.charAt(0).toUpperCase() + msg.slice(1), "warn");
-    } else if (cmd === "start") toast("Ruten er startet", "ok");
-    else toast("Stop sendt", "ok");
-  } catch (e) { toast("Ingen forbindelse til serveren", "warn"); }
-  busy = false; refresh();
-}
-$("start").addEventListener("click", () => send("start"));
-$("stop").addEventListener("click", () => send("stop"));
-
-async function refresh() {
-  try {
-    const [s, t] = await Promise.all([get("/api/state"), get("/api/track")]);
-    state = s; track = t.points; online = true;
-  } catch (e) { online = false; }
-  render();
-}
-
-async function refreshLog() {
-  try {
-    const l = await get("/api/log?limit=10");
-    const ul = $("events"); ul.replaceChildren();
-    if (!l.events.length) { const li = document.createElement("li"); li.className = "muted"; li.textContent = "Ingen endnu"; ul.append(li); }
-    for (const e of l.events.slice(0, 6)) {
-      const li = document.createElement("li");
-      li.textContent = e.t.toFixed(1) + " s  " + ((EVENT[e.event] || {}).text || e.event);
-      ul.append(li);
-    }
-    const newest = l.events.length ? l.events[0].t : 0;
-    if (lastEventT === null) { lastEventT = newest; return; }          // første gang: vis ikke gamle hændelser
-    if (newest < lastEventT) lastEventT = 0;                           // serveren er genstartet eller har ryddet loggen
-    const fresh = l.events.filter(e => e.t > lastEventT).reverse();    // ældste først
-    for (const e of fresh) { const d = EVENT[e.event]; if (d) toast(d.text, d.kind); }
-    lastEventT = Math.max(lastEventT, newest);
-  } catch (e) { /* vises som tabt forbindelse via refresh() */ }
-}
-
-async function loadRoute() {
-  try { route = await get("/api/route"); } catch (e) { /* standardværdier */ }
-  draw();
-}
-
-function render() {
-  const lost = !online || !state || !state.connected;
-  const c = $("conn");
-  c.className = lost ? "lost" : "ok";
-  c.textContent = !online ? "Ingen forbindelse til serveren" : (lost ? "Forbindelse til køretøjet tabt" : "Forbundet");
-  if (state) {
-    $("status").textContent = STATUS[state.status] || state.status;
-    $("progress").textContent = Math.max(0, Math.min(100, Math.round(100 * state.x_mm / route.length_mm))) + " %";
-    $("speed").textContent = (state.speed_mm_s/10).toFixed(0) + " cm/s (" + (state.speed_mm_s*0.0036).toFixed(1) + " km/t)";
-    $("pos").textContent = (state.x_mm/10).toFixed(0) + " cm fra start (x " + state.x_mm.toFixed(1) + " mm, y " + state.y_mm.toFixed(1) + " mm)";
-    $("obst").textContent = state.obstacle_mm === null ? "ingen" : (state.obstacle_mm/10).toFixed(0) + " cm";
-    $("lost").textContent = state.lost_messages;
-  }
-  const ready = online && state && state.connected && !busy;
-  $("start").disabled = !(ready && state.status === "STANDBY");
-  $("stop").disabled  = !(ready && state.status !== "STANDBY");
-  draw();
-}
-
-function draw() {
-  const cv = $("map"), g = cv.getContext("2d"), W = cv.width, H = cv.height, m = 50, midY = H/2 + 10;
-  g.clearRect(0, 0, W, H);
-  const L = route.length_mm, sc = (W - 2*m) / L, px = x => m + x * sc;
-  g.font = "16px system-ui"; g.textAlign = "center";
-  // Ruten: en lige streg med en gul ende
-  g.strokeStyle = css("--road"); g.lineWidth = 10; g.lineCap = "round";
-  g.beginPath(); g.moveTo(px(0), midY); g.lineTo(px(L), midY); g.stroke();
-  g.fillStyle = css("--yellow"); g.fillRect(px(L) - 12, midY - 22, 24, 44);
-  g.strokeStyle = css("--ink"); g.lineWidth = 1.5; g.strokeRect(px(L) - 12, midY - 22, 24, 44);
-  g.fillStyle = css("--mute");
-  g.fillText("Start", px(0), midY + 48);
-  g.fillText("Slut", px(L), midY + 48);
-  g.fillText("Opsamling", px(route.pickup_mm), midY + 48);
-  g.strokeStyle = css("--ok"); g.lineWidth = 3; g.beginPath(); g.arc(px(route.pickup_mm), midY, 12, 0, 2*Math.PI); g.stroke();
-  // Sporet (hvad bilen har kørt) og bilen
-  g.strokeStyle = css("--accent"); g.lineWidth = 5; g.lineCap = "round"; g.beginPath();
-  track.forEach(([x, y], i) => i ? g.lineTo(px(x), midY - y*sc) : g.moveTo(px(x), midY - y*sc)); g.stroke();
-  if (state) {
-    const X = px(state.x_mm), Y = midY - state.y_mm*sc, a = -state.theta_rad;
-    g.fillStyle = state.connected ? css("--accent") : css("--warn");
-    g.beginPath(); g.arc(X, Y, 11, 0, 2*Math.PI); g.fill();
-    g.strokeStyle = css("--ink"); g.lineWidth = 2; g.beginPath();
-    g.moveTo(X, Y); g.lineTo(X + 20*Math.cos(a), Y + 20*Math.sin(a)); g.stroke();
-  }
-}
-
-loadRoute(); refresh(); refreshLog();
-setInterval(refresh, 500);       // polling hvert 500 ms (D9, forslag)
-setInterval(refreshLog, 1000);
-window.addEventListener("resize", draw);
-</script>
-</body>
-</html>
