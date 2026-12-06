@@ -19,12 +19,12 @@
 #define STATE_TO_DROPOFF     3
 #define STATE_DROPOFF        4
 
-// Commands from the Pi (3 and 4: to be confirmed with the main chat / Thor)
+// Commands from the RPI, it must match the RPI!: messages.hpp, Stop = 1, Start = 2
 #define CMD_STOP      1
 #define CMD_START     2
 
-// Flag bits in the message (0x04 and 0x08: to be confirmed)
-#define FLAG_CONTAINER_FULL  0x04
+// Flag bits in the message, it must match RPI !: messages.hpp, constexpr uint8_t kFlagContainerFull = 0x08;
+#define FLAG_CONTAINER_FULL  0x08 // 
 
 // Message format (agreed protocol)
 #define FRAME_START     0xAA
@@ -67,7 +67,7 @@ static void handle_command(uint8_t temp)
         }
         stopped = 1;                    // block the motors (the motor_set hook checks this)
         state   = STATE_STANDBY;        // the Pi only allows Start in Standby
-        motor_stop_all();               // stop all 4 motors right now
+        stop_all_motors();               // stop all 4 motors right now
     }
     else if (temp == CMD_START) {
         if (stopped) {
@@ -140,8 +140,8 @@ static void check_byte(uint8_t b)
 static void send_telemetry(void)
 {
     // 1. Wheel ticks (running totals). The Pi only uses the difference, so cutting to 16 bits is fine.
-    uint16_t left  = (uint16_t)encoder_get(0);
-    uint16_t right = (uint16_t)encoder_get(1);
+    uint16_t left  = (uint16_t)read_encoder(MOTOR_LEFT);
+    uint16_t right = (uint16_t)read_encoder(MOTOR_RIGHT);
 
     // 2. Flags
     uint8_t flags = 0;
@@ -185,18 +185,18 @@ void comm_init(void)
 // 1. UART to the Pi
     uart_328pb_init();
 
-    // 2. Timer0: ring every 10 ms
-    TCCR0A = (1 << WGM01);                 // mode: CTC (count to OCR0A, restart at 0)
-    TCCR0B = (1 << CS02) | (1 << CS00);    // speed: prescaler 1024 -> one count every 128 us
-    OCR0A  = 77;                           // count 0..77 = 78 counts x 128 us = 9.98 ms
-    TIMSK0 = (1 << OCIE0A);                // switch on the timer's interrupt ("ring at 77")
+        // 2. Timer3: ring every 10 ms (Timer0 is used by the group's gripper PWM)
+    TCCR3A = 0;                                         // no PWM outputs
+    TCCR3B = (1 << WGM32) | (1 << CS31) | (1 << CS30);  // mode: CTC + prescaler 64 -> one count every 8 us
+    OCR3A  = 1249;                                      // count 0..1249 = 1250 x 8 us = 10 ms
+    TIMSK3 = (1 << OCIE3A);                             // switch on the timer's interrupt ("ring at 1249")
 
     // 3. All interrupts on (last, when everything is ready)
     sei();
 }
 
-// Runs by itself every ~10 ms (Timer0, set up in comm_init), without this the whole chip would restart every 10 ms
-ISR(TIMER0_COMPA_vect)
+// Runs by itself every ~10 ms (Timer3, set up in comm_init), without this the whole chip would restart every 10 ms
+ISR(TIMER3_COMPA_vect)
 {
     // 1. Handle every byte that arrived from the Pi
     uint8_t tempVariable;
