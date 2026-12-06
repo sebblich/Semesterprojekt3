@@ -558,6 +558,7 @@ void motor_setup(void) {
 #include "motor.h"
 #include <avr/io.h>
 #include <avr/interrupt.h>
+// #include "communication.h"   // COMM HOOK (Balázs): for the link to the Pi. Delete the "//" to switch on
 
 // ATmega328PB pin mapping, taken from the PCB file Hovedprint_V6
 // (ATmega2560 pins in brackets)
@@ -740,12 +741,14 @@ static void apply_motor_power(uint8_t motor,
 
     power = limit_motor_power(power);
 
+        // if (comm_motors_blocked()) power = 0;   // COMM HOOK (Balázs): Stop on the website forces every motor to 0. Delete the first "//" to switch on
+
     // Stop the motor if power is zero
     if (power == 0) {
 
         set_motor_pwm(motor, 0);
         current_power[motor] = 0;
-
+    
         return;
     }
 
@@ -943,9 +946,10 @@ void gripper_open(uint8_t power) {
     );
 }
 
-
 // Close the gripper
 void gripper_close(uint8_t power) {
+
+    // comm_gripper_activated();   // COMM HOOK (Balázs): tells the website "Pickup". Delete the first "//" to switch on
 
     set_target_power(
         MOTOR_ARM,
@@ -956,6 +960,8 @@ void gripper_close(uint8_t power) {
 
 // Raise the waste container
 void container_raise(uint8_t power) {
+
+    // comm_dropoff_activated();   // COMM HOOK (Balázs): tells the website "Dropoff". Delete the first "//" to switch on
 
     set_target_power(
         MOTOR_CONTAINER,
