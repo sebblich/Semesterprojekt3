@@ -30,7 +30,11 @@ void Pipeline::onTelemetry(const msg::Telemetry& t, double nowS) {
                                   t.state == msg::State::Obstacle || t.state == msg::State::Fault))
         addEvent(RouteLogger::stateName(t.state), s, nowS);
     if (t.colour == msg::kColourEnd && prevColour_ != msg::kColourEnd)
-        addEvent("END_REACHED", s, nowS);                                  // slutpunktet (gul markering) er nået
+        addEvent("END_REACHED", s, nowS);                                  // slutpunktet (slutmarkeringen) er nået
+    const bool wasPaused = (prevFlags_ & msg::kFlagPaused) != 0, isPaused = (t.flags & msg::kFlagPaused) != 0;
+    if (isPaused && !wasPaused) addEvent("PAUSED", s, nowS);
+    if (!isPaused && wasPaused) addEvent("RESUMED", s, nowS);
+    prevFlags_ = t.flags;
     prevColour_ = t.colour;
     prevState_ = t.state;
     prev_ = t;

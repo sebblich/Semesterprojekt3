@@ -17,16 +17,23 @@ enum class State : uint8_t {
     Standby = 0, FollowToPickup = 1, Pickup = 2,
     FollowToDropoff = 3, Dropoff = 4, Obstacle = 5, Fault = 6
 };
-enum class Cmd : uint8_t { Stop = 1, Start = 2 };
+enum class Cmd : uint8_t { Stop = 1, Start = 2, Resume = 3 };   // Stop = pause, Resume = fortsæt hvor bilen stod
 
 // Farvemarkeringer (Telemetry.colour)
-constexpr uint8_t kColourNone   = 0;
-constexpr uint8_t kColourPickup = 1;   // markering ved opsamlingspunktet
-constexpr uint8_t kColourEnd    = 2;   // gul markering i enden af ruten
+// Værdierne er aftalt med firmwaren: den farve farvesensoren genkender (rød, grøn, blå), 0 = ingen/ukendt.
+constexpr uint8_t kColourNone  = 0;
+constexpr uint8_t kColourRed   = 1;
+constexpr uint8_t kColourGreen = 2;
+constexpr uint8_t kColourBlue  = 3;
+// Hvilken farve betyder hvad på banen? Ændres kun her.
+constexpr uint8_t kColourPickup = kColourGreen;   // markering ved opsamlingspunktet
+constexpr uint8_t kColourEnd    = kColourRed;     // markering i enden af ruten
 
 // Flag-bits i Telemetry.flags
 constexpr uint8_t kFlagObstacle  = 0x01;
 constexpr uint8_t kFlagEmergency = 0x02;
+constexpr uint8_t kFlagPaused    = 0x04;   // ruten er sat på pause (Stop eller tabt heartbeat) og kan fortsættes
+constexpr uint8_t kFlagContainerFull = 0x08;   // beholderen er fuld
 
 struct Telemetry {
     uint8_t  seq = 0;          // tæller op for hver besked (til at opdage tabte)

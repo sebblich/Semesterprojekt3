@@ -27,4 +27,5 @@ private:
     RouteLogger* logger_ = nullptr;
     msg::State prevState_ = msg::State::Standby;
     uint8_t prevColour_ = msg::kColourNone;
+    uint8_t prevFlags_ = 0;
 };

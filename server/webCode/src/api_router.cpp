@@ -32,7 +32,7 @@ HttpResponse ApiRouter::handle(const std::string& method, const std::string& tar
     const std::string path = target.substr(0, q);
     const std::string query = q == std::string::npos ? "" : target.substr(q + 1);
 
-    const bool isCommand = path == "/api/start" || path == "/api/stop";
+    const bool isCommand = path == "/api/start" || path == "/api/stop" || path == "/api/resume";
     const bool isRead = path == "/" || path == "/api/state" || path == "/api/track" || path == "/api/log" ||
                         path == "/api/route";
     if (!isCommand && !isRead) return error(404, "ukendt adresse");
@@ -101,9 +101,17 @@ HttpResponse ApiRouter::command(const std::string& path) const {
     if (!sink_) return error(503, "styring er ikke tilsluttet");
     const Snapshot s = state_.get();
     if (!s.connectedAt(now_(), timeoutS_)) return error(503, "ingen forbindelse til køretøjet");
-    const bool start = path == "/api/start";
-    if (start && s.state != msg::State::Standby) return error(409, "køretøjet kører allerede");
-    if (!sink_(start ? msg::Cmd::Start : msg::Cmd::Stop)) return error(503, "kommandoen kunne ikke sendes");
+    const bool paused = (s.flags & msg::kFlagPaused) != 0;
+    msg::Cmd cmd = msg::Cmd::Stop;
+    if (path == "/api/start") {
+        if (paused) return error(409, "ruten er sat på pause, brug Fortsæt");
+        if (s.state != msg::State::Standby) return error(409, "køretøjet kører allerede");
+        cmd = msg::Cmd::Start;
+    } else if (path == "/api/resume") {
+        if (!paused) return error(409, "ruten er ikke sat på pause");
+        cmd = msg::Cmd::Resume;
+    }
+    if (!sink_(cmd)) return error(503, "kommandoen kunne ikke sendes");
     return {200, "application/json", "{\"ok\":true}"};
 }
 
