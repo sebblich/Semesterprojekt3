@@ -1,7 +1,8 @@
 // Starter webserveren og en simuleret skraldebil på en lige rute.
 // Bilen står i Standby, til der trykkes "Start rute" på websiden. Så kører den til opsamling,
-// samler op og kører til den gule ende. Derefter står den i Standby igen.
-// Prøv:  ./build/sim_server   og åbn   http://localhost:8080   i en browser.
+// samler op og kører til den markerede ende. Derefter står den i Standby igen.
+// Stop sætter ruten på pause, og Fortsæt genoptager den, hvor bilen stod.
+// Vi kører:  ./build/sim_server   og åbn   http://localhost:8080   i en browser.
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -40,37 +41,45 @@ int main(int argc, char** argv) {
     const auto period = std::chrono::duration<double>(1.0 / cfg.hz);
     FrameParser parser;
     auto pipe = newPipeline();
-    msg::Telemetry idle;                                   // sendes, mens bilen står stille
-    idle.ticksLeft = idle.ticksRight = cfg.startTicks;
-    auto feed = [&](const msg::Telemetry& t) {             // bytes -> FrameParser -> Pipeline, som på UART
+    uint8_t txSeq = 0;                                     // løbenummer, så pauser ikke ser ud som tabte beskeder
+    auto feed = [&](msg::Telemetry t) {                    // bytes -> FrameParser -> Pipeline, som på UART
+        t.seq = txSeq++;
         const auto bytes = msg::encodeTelemetry(t);
         for (const Frame& f : parser.feed(bytes.data(), bytes.size()))
             if (auto m = msg::decodeTelemetry(f)) pipe->onTelemetry(*m, nowS());
     };
 
     const auto frames = simulateStraightRun(cfg);
-    uint8_t idleSeq = 0;
+    msg::Telemetry last;                                   // seneste telemetri: hjulenes tællere huskes under pause og standby
+    last.ticksLeft = last.ticksRight = cfg.startTicks;
+    size_t next = 0;
+    bool running = false, paused = false;
     for (;;) {
-        // Standby: bilen sender telemetri og venter på Start
         const int cmd = pending.exchange(0);
-        if (cmd != static_cast<int>(msg::Cmd::Start)) {
-            idle.seq = idleSeq++;
-            idle.state = msg::State::Standby;
-            feed(idle);
-            std::this_thread::sleep_for(period);
-            continue;
+        if (cmd == static_cast<int>(msg::Cmd::Start) && !running && !paused) {      // ny rute fra begyndelsen
+            events.clear();
+            state.clearTrack();
+            pipe = newPipeline();
+            next = 0;
+            running = true;
+        } else if (cmd == static_cast<int>(msg::Cmd::Stop) && running) {
+            paused = true;                                                           // stop = pause
+        } else if (cmd == static_cast<int>(msg::Cmd::Resume) && paused) {
+            paused = false;                                                          // fortsæt hvor bilen stod
         }
-        // Start: ny rute fra begyndelsen
-        events.clear();
-        state.clearTrack();
-        pipe = newPipeline();
-        for (const auto& fr : frames) {
-            if (pending.exchange(0) == static_cast<int>(msg::Cmd::Stop)) break;   // Stop afbryder ruten
-            feed(fr.t);
-            idle = fr.t;                                                           // husk hjulenes tællere
-            idle.colour = 0;
-            std::this_thread::sleep_for(period);
+
+        msg::Telemetry t = last;
+        if (running && !paused) {
+            t = frames[next++].t;
+            last = t;
+            if (next == frames.size()) running = false;                              // ruten er kørt færdig
+        } else if (!running) {
+            t.state = msg::State::Standby;                                           // venter på Start
+            t.colour = 0;
+            last = t;
         }
-        idleSeq = static_cast<uint8_t>(idle.seq + 1);
+        t.flags = paused ? static_cast<uint8_t>(t.flags | msg::kFlagPaused) : static_cast<uint8_t>(t.flags & ~msg::kFlagPaused);
+        feed(t);
+        std::this_thread::sleep_for(period);
     }
 }

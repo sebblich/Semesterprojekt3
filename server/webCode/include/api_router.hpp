@@ -5,7 +5,7 @@
 #include "messages.hpp"
 #include "vehicle_state.hpp"
 
-// Rutens form: en lige streg fra 0 til lengthMm, med opsamling ved pickupMm og en gul ende.
+// Rutens form er en lige streg fra 0 til lengthMm, med opsamling ved pickupMm og en markeret ende.
 struct RouteInfo {
     double lengthMm = 2000.0;
     double pickupMm = 1000.0;
@@ -28,8 +28,9 @@ struct HttpResponse {
 //   GET /api/track         sporet af den aktuelle kørsel (JSON)
 //   GET /api/log?limit=N   de seneste N hændelser, nyeste først (JSON)
 //   GET /api/route         rutens længde og opsamlingspunkt (JSON)
-//   POST /api/start        start ruten (kun når køretøjet er forbundet og står i Standby)
-//   POST /api/stop         stop køretøjet (accepteres altid, når køretøjet er forbundet)
+//   POST /api/start        start ruten (kun når køretøjet er forbundet, står i Standby og ikke er sat på pause)
+//   POST /api/stop         stop køretøjet, ruten sættes på pause (accepteres altid, når køretøjet er forbundet)
+//   POST /api/resume       fortsæt ruten, hvor køretøjet stod (kun når ruten er sat på pause)
 class ApiRouter {
 public:
     ApiRouter(VehicleState& state, EventLog& events, std::function<double()> nowS,
