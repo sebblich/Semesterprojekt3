@@ -1,42 +1,57 @@
 #include "i2c.h"
 #include <avr/io.h>
 
-/* Initialise I2C communication at 100 kHz */
 void i2c_init(void) {
-    TWSR0 = 0;
-    TWBR0 = 72;
+
+    TWSR1 = 0;
+    TWBR1 = ((F_CPU / 100000UL) - 16) / 2;
+    TWCR1 = (1 << TWEN1);
 }
 
-/* Start I2C communication */
+// Start I2C communication
 void i2c_start(void) {
-    TWCR = (1 << TWINT) | (1 << TWSTA) | (1 << TWEN);
-    while (!(TWCR & (1 << TWINT)));
+
+    TWCR1 = (1 << TWINT1) |
+            (1 << TWSTA1) |
+            (1 << TWEN1);
+
+    while (!(TWCR1 & (1 << TWINT1)));
 }
 
-/* Stop I2C communication */
+// Stop I2C communication
 void i2c_stop(void) {
-    TWCR = (1 << TWINT) | (1 << TWSTO) | (1 << TWEN);
-    while (TWCR & (1 << TWSTO));
+
+    TWCR1 = (1 << TWINT1) |
+            (1 << TWSTO1) |
+            (1 << TWEN1);
+
+    while (TWCR1 & (1 << TWSTO1));
 }
 
-/* Write one byte */
+// Send one byte
 void i2c_write(uint8_t data) {
-    TWDR = data;
-    TWCR = (1 << TWINT) | (1 << TWEN);
-    while (!(TWCR & (1 << TWINT)));
+
+    TWDR1 = data;
+
+    TWCR1 = (1 << TWINT1) |
+            (1 << TWEN1);
+
+    while (!(TWCR1 & (1 << TWINT1)));
 }
 
-/* Read one byte */
+// Receive one byte
 uint8_t i2c_read(uint8_t ack) {
-    TWCR = (1 << TWINT) | (1 << TWEN) |
-            (ack ? (1 << TWEA) : 0);
 
-    while (!(TWCR & (1 << TWINT)));
+    TWCR1 = (1 << TWINT1) |
+            (1 << TWEN1) |
+            (ack ? (1 << TWEA1) : 0);
 
-    return TWDR;
+    while (!(TWCR1 & (1 << TWINT1)));
+
+    return TWDR1;
 }
 
-/* Write to a sensor register */
+//Write to a sensor register
 void reg_write(uint8_t addr, uint8_t reg, uint8_t val) {
     i2c_start();
     i2c_write(addr << 1);
@@ -45,22 +60,27 @@ void reg_write(uint8_t addr, uint8_t reg, uint8_t val) {
     i2c_stop();
 }
 
-/* Read from a sensor register */
+// Read one byte from a register
 uint8_t reg_read(uint8_t addr, uint8_t reg) {
+
+    // Select the register
     i2c_start();
     i2c_write(addr << 1);
     i2c_write(reg);
 
+    // Request data from the device
     i2c_start();
     i2c_write((addr << 1) | 1);
 
-    uint8_t value = i2c_read(0);
+    // Read the value
+    uint8_t received_value = i2c_read(0);
 
     i2c_stop();
-    return v;
+
+    return received_value;
 }
 
-/* Write a 16-bit value */
+// Write a 16-bit value
 void reg_write16(uint8_t addr, uint8_t reg, uint16_t val) {
     i2c_start();
     i2c_write(addr << 1);
@@ -70,7 +90,7 @@ void reg_write16(uint8_t addr, uint8_t reg, uint16_t val) {
     i2c_stop();
 }
 
-/* Write multiple bytes */
+// Write multiple bytes
 void write_multiple_bytes(uint8_t addr, uint8_t reg,
                  const uint8_t *data_to_send, uint8_t n) {
 
@@ -87,7 +107,7 @@ void write_multiple_bytes(uint8_t addr, uint8_t reg,
     i2c_stop();
 }
 
-/* Read multiple bytes */
+// Read multiple bytes
 void read_multiple_bytes(uint8_t addr, uint8_t reg,
                 uint8_t *received_data, uint8_t n) {
 
@@ -106,4 +126,3 @@ void read_multiple_bytes(uint8_t addr, uint8_t reg,
 
     i2c_stop();
 }
-

@@ -12,6 +12,7 @@
 // Prepare the distance sensor
 int8_t distanceSensor_setup(void);
 
+
 // Check if the waste container is full
 int8_t container_status(void);
 

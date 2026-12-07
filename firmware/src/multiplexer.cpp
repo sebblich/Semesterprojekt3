@@ -1,5 +1,29 @@
+#ifndef F_CPU
+#define F_CPU 8000000UL
+#endif
+
+#include <avr/io.h>
+#include <util/delay.h>
 #include "multiplexer.h"
 #include "i2c.h"
+
+// Set up the multiplexer
+void multiplexer_setup(void) {
+
+    // Configure the reset pin as an output
+    PORTE &= ~(1 << PE2);
+    DDRE |= (1 << PE2);
+
+    // Reset the multiplexer
+    _delay_ms(1);
+
+    // Allow normal operation
+    PORTE |= (1 << PE2);
+
+    _delay_ms(1);
+
+    close_channels();
+}
 
 // Open the selected sensor channel
 void select_channel(uint8_t channel) {
