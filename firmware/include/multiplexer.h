@@ -7,10 +7,11 @@
 #define Multiplexer_address 0x70
 
 // Channels connected to each sensor
-#define ULTRASONIC_SENSOR_CHANNEL  0
+#define ULTRASONIC_SENSOR_CHANNEL  3
 #define COLOR_SENSOR_CHANNEL       1
-#define DISTANCE_SENSOR_CHANNEL    2
+#define ULTRASONIC2_SENSOR_CHANNEL 0
 
+void multiplexer_setup(void);
 // Select a channel to communicate with a sensor
 void select_channel(uint8_t channel);
 
