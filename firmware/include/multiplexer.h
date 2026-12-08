@@ -8,7 +8,7 @@
 
 // Channels connected to each sensor
 #define ULTRASONIC_SENSOR_CHANNEL  3
-#define COLOR_SENSOR_CHANNEL       1
+#define COLOR_SENSOR_CHANNEL       2
 #define ULTRASONIC2_SENSOR_CHANNEL 0
 
 void multiplexer_setup(void);
