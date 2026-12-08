@@ -6,10 +6,12 @@
 <title>Følg køretøjet</title>
 <style>
   :root { --bg:#f6f7f9; --card:#fff; --ink:#1c2630; --mute:#5b6875; --line:#d9dee4; --accent:#1f6feb; --warn:#b42318; --ok:#127a3e;
-          --okbg:#e6f4ea; --warnbg:#fdecea; --yellow:#f4c20d; --road:#c9d1d9; }
+          --okbg:#e6f4ea; --warnbg:#fdecea; --yellow:#f4c20d; --road:#c9d1d9;
+          --tapegreen:#2da44e; --tapered:#d1242f; }
   @media (prefers-color-scheme: dark) {
     :root { --bg:#14181d; --card:#1c2229; --ink:#e8ecf0; --mute:#9aa6b2; --line:#2d3640; --accent:#58a6ff; --warn:#ff7b72; --ok:#56d364;
-            --okbg:#12301c; --warnbg:#3a1a17; --yellow:#f4c20d; --road:#3b4652; }
+            --okbg:#12301c; --warnbg:#3a1a17; --yellow:#f4c20d; --road:#3b4652;
+            --tapegreen:#3fb950; --tapered:#f85149; }
   }
   * { box-sizing: border-box; }
   body { margin:0; font:16px/1.4 system-ui, sans-serif; background:var(--bg); color:var(--ink); }
@@ -78,7 +80,7 @@ const STATUS = { STANDBY:"Standby", TO_PICKUP:"Kører til opsamling", PICKUP:"Sa
 // Hændelser: tekst og om det er en god nyhed (ok) eller en advarsel (warn)
 const EVENT = {
   PICKUP:       { text:"Affaldet er samlet op", kind:"ok" },
-  END_REACHED:  { text:"Slutpunktet er nået (gul markering)", kind:"ok" },
+  END_REACHED:  { text:"Slutpunktet er nået (rød markering)", kind:"ok" },
   DROPOFF:      { text:"Affaldet er afleveret", kind:"ok" },
   OBSTACLE:     { text:"Forhindring i vejen", kind:"warn" },
   CONTAINER_FULL: { text:"Beholderen er fuld", kind:"warn" },
@@ -177,17 +179,18 @@ function draw() {
   g.clearRect(0, 0, W, H);
   const L = route.length_mm, sc = (W - 2*m) / L, px = x => m + x * sc;
   g.font = "16px system-ui"; g.textAlign = "center";
-  // Ruten: en lige streg med en gul ende
+  // Ruten: en lige streg med en grøn markering ved opsamling og en rød i slutningen (som på banen)
   g.strokeStyle = css("--road"); g.lineWidth = 10; g.lineCap = "round";
   g.beginPath(); g.moveTo(px(0), midY); g.lineTo(px(L), midY); g.stroke();
-  g.fillStyle = css("--yellow"); g.fillRect(px(L) - 12, midY - 22, 24, 44);
+  g.fillStyle = css("--tapegreen"); g.fillRect(px(route.pickup_mm) - 12, midY - 22, 24, 44);   // grøn: opsamling
+  g.strokeStyle = css("--ink"); g.lineWidth = 1.5; g.strokeRect(px(route.pickup_mm) - 12, midY - 22, 24, 44);
+  g.fillStyle = css("--tapered"); g.fillRect(px(L) - 12, midY - 22, 24, 44);                   // rød: slut
   g.strokeStyle = css("--ink"); g.lineWidth = 1.5; g.strokeRect(px(L) - 12, midY - 22, 24, 44);
   g.fillStyle = css("--mute");
   g.fillText("Start", px(0), midY + 48);
   g.fillText("Slut", px(L), midY + 48);
   g.fillText("Opsamling", px(route.pickup_mm), midY + 48);
-  g.strokeStyle = css("--ok"); g.lineWidth = 3; g.beginPath(); g.arc(px(route.pickup_mm), midY, 12, 0, 2*Math.PI); g.stroke();
-  // Sporet (hvad bilen har kørt) og bilen
+  // Sporet (hvad bilen har kørt) og bilen: blå
   g.strokeStyle = css("--accent"); g.lineWidth = 5; g.lineCap = "round"; g.beginPath();
   track.forEach(([x, y], i) => i ? g.lineTo(px(x), midY - y*sc) : g.moveTo(px(x), midY - y*sc)); g.stroke();
   if (state) {
