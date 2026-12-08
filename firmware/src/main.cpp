@@ -1,549 +1,428 @@
-<<<<<<< Updated upstream
 #ifndef F_CPU
-=======
+#define F_CPU 8000000UL                 // ATmega328PB on our PCB: 8 MHz resonator
+#endif
+
 #include <avr/io.h>
+#include <avr/wdt.h>
 #include <util/delay.h>
-#include <stdio.h>
+#include <stdint.h>
+
 #include "motor.h"
-
-
-// Set up UART communication
-static void uart_init(void) {
-
-    UBRR0 = 103;
-    // UBRR0 = (F_CPU / 16UL / 9600UL) - 1;   // 9600 baud: 51 at 8 MHz (was 103 at 16 MHz) last change
-    UCSR0B = (1 << TXEN0) | (1 << RXEN0);
-    UCSR0C = (1 << UCSZ01) | (1 << UCSZ00);
-}
-
-
-// Send messages to Tera Term
-static void uart_send(const char *s) {
-
-    while (*s) {
-
-        while (!(UCSR0A & (1 << UDRE0)));
-
-        UDR0 = *s++;
-    }
-}
-
-
-// Display encoder values
-static void print_encoders(void) {
-
-    char buf[80];
-
-    snprintf(buf, sizeof buf,
-             "Left encoder: %ld\r\n"
-             "Right encoder: %ld\r\n",
-             (long)read_encoder(MOTOR_LEFT),
-             (long)read_encoder(MOTOR_RIGHT));
-
-    uart_send(buf);
-}
-
-
-// Run the motors for a limited time
-static bool run_motors(uint16_t updates) {
-
-    for (uint16_t i = 0; i < updates; i++) {
-
-        // Stop if the user presses s
-        if (UCSR0A & (1 << RXC0)) {
-
-            if (UDR0 == 's') {
-
-                stop_all_motors();
-                return false;
-            }
-        }
-
-        update_motor_power();
-
-        _delay_ms(20);
-    }
-
-    return true;
-}
-
-
-// Display available commands
-static void print_menu(void) {
-
-    uart_send("\r\n--- MOTOR TEST ---\r\n");
-
-    uart_send("1: Left motor\r\n");
-    uart_send("2: Right motor\r\n");
-    uart_send("f: Forward\r\n");
-    uart_send("b: Backward\r\n");
-    uart_send("l: Turn left\r\n");
-    uart_send("r: Turn right\r\n");
-    uart_send("a: Acceleration and deceleration\r\n");
-    uart_send("o: Open gripper\r\n");
-    uart_send("c: Close gripper\r\n");
-    uart_send("u: Raise container\r\n");
-    uart_send("d: Lower container\r\n");
-    uart_send("s: Stop all motors\r\n");
-    uart_send("e: Read encoders\r\n");
-    uart_send("z: Reset encoders\r\n");
-    uart_send("m: Show menu\r\n");
-}
-
-
-// Main program
-int main(void) {
-
-    uart_init();
-
-    uart_send("Program started\r\n");
-
-    motor_setup();
-
-    uart_send("Motor setup completed\r\n");
-
-    print_menu();
-
-    while (1) {
-
-        // Wait for a keyboard command
-        if (1) {
-
-            char command = 'f';
-
-            switch (command) {
-
-                case '1':
-
-                    uart_send("Left motor running\r\n");
-                    set_target_power(MOTOR_LEFT, 30);
-                    run_motors(50);
-
-                    break;
-
-
-                case '2':
-
-                    uart_send("Right motor running\r\n");
-                    set_target_power(MOTOR_RIGHT, 30);
-                    run_motors(50);
-
-                    break;
-
-
-                case 'f':
-
-                    uart_send("Driving forward\r\n");
-                    drive_forward(40);
-                    run_motors(50);
-
-                    break;
-
-
-                case 'b':
-
-                    uart_send("Driving backward\r\n");
-                    drive_backward(40);
-                    run_motors(50);
-
-                    break;
-
-
-                case 'l':
-
-                    uart_send("Turning left\r\n");
-                    turn_left(40);
-                    run_motors(50);
-
-                    break;
-
-
-                case 'r':
-
-                    uart_send("Turning right\r\n");
-                    turn_right(40);
-                    run_motors(50);
-
-                    break;
-
-
-                case 'a':
-
-                    uart_send("Accelerating\r\n");
-                    drive_forward(50);
-
-                    if (run_motors(25)) {
-
-                        uart_send("Decelerating\r\n");
-                        drive_decelerate();
-                        run_motors(10);
-                    }
-
-                    break;
-
-
-                case 'o':
-
-                    uart_send("Opening gripper\r\n");
-                    gripper_open(30);
-                    run_motors(10);
-
-                    break;
-
-
-                case 'c':
-
-                    uart_send("Closing gripper\r\n");
-                    gripper_close(30);
-                    run_motors(10);
-
-                    break;
-
-
-                case 'u':
-
-                    uart_send("Raising container\r\n");
-                    container_raise(30);
-                    run_motors(10);
-
-                    break;
-
-
-                case 'd':
-
-                    uart_send("Lowering container\r\n");
-                    container_lower(30);
-                    run_motors(10);
-
-                    break;
-
-
-                case 's':
-
-                    stop_all_motors();
-                    uart_send("All motors stopped\r\n");
-
-                    continue;
-
-
-                case 'e':
-
-                    print_encoders();
-
-                    continue;
-
-
-                case 'z':
-
-                    reset_encoders();
-                    uart_send("Encoders reset\r\n");
-
-                    continue;
-
-
-                case 'm':
-
-                    print_menu();
-
-                    continue;
-
-
-                default:
-
-                    continue;
-            }
-
-            // Automatically stop after each test
-            stop_all_motors();
-
-            uart_send("Test finished - motors stopped\r\n");
-
-            print_encoders();
-
-            uart_send("--------------------\r\n");
-        }
-
-        _delay_ms(10);
-    }
-}
-
-
-
-/*#ifndef F_CPU
->>>>>>> Stashed changes
-#define F_CPU 16000000UL
-#endif
-
-#include <avr/io.h>
-#include <util/delay.h>
-#include <stdio.h>
-
-#include "i2c.h"
+#include "communication.h"
+#include "I2C.h"
 #include "multiplexer.h"
-#include "ultrasonicSensor.h"
 #include "colorSensor.h"
-#include "distanceSensor.h"
+#include "ultrasonicSensor.h"     // front sensor: finds the trash after the green marker
+#include "ultrasonicSensor2.h"    // container sensor: is the container full?
 
-// Set up UART communication at 9600 baud
-static void uart_init(void) {
 
-    UBRR0 = 103;
-    UCSR0B = (1 << TXEN0);
-    UCSR0C = (1 << UCSZ01) | (1 << UCSZ00);
+// =====================================================================================
+// SETTINGS TO TUNE ON THE TRACK (everything you may need to change is here)
+// =====================================================================================
+
+#define LOOP_MS            20     // one loop turn every 20 ms
+
+// Line following
+#define BASE_POWER         30     // % forward power while following the line (slow = safer)
+#define STEER_GAIN         25     // % extra power on one wheel / less on the other at full error
+#define STEER_SIGN         1      // 1 = follow the LEFT edge of a DARK line on a light floor.
+                                  // If the car turns AWAY from the line, change to -1.
+
+// Markers on the line (colours from colorSensor.h: BLUE, GREEN, RED)
+#define PICKUP_COLOR       GREEN
+#define END_COLOR          RED
+#define MARKER_NEEDED      5      // same colour 5 loops in a row (5 x 20 ms = 100 ms) before we trust it
+
+// Calibration sweep at the start of each route: the car turns a little right, left, and back,
+// and remembers the brightest (floor) and darkest (line) reading.
+#define SWEEP_DEG          25     // how far it turns to each side (degrees)
+#define SWEEP_POWER        25     // % power while sweeping
+#define MIN_CONTRAST       100    // if line and floor differ less than this, the sweep "saw no line"
+#define DEFAULT_THRESHOLD  1000   // used when the sweep saw no line (raw clear-channel value)
+#define DEFAULT_HALF_RANGE 500
+
+// Wheel geometry (placeholders until measured; only used for the sweep angle)
+#define WHEEL_DIAMETER_MM  56
+#define WHEEL_BASE_MM      120    // distance between the two wheels
+#define TICKS_PER_REV      720    // motor.cpp counts every edge of A and B. Check: turn one wheel
+                                  // once by hand and read the count.
+
+// Pickup: after the GREEN marker the car drives on slowly and looks for the trash
+// with the front ultrasonic sensor (one measurement takes about 120 ms)
+#define APPROACH_POWER     20     // % forward power while looking for the trash
+#define GRIP_DISTANCE_CM   5      // close the gripper when the trash is this close (tune on the track)
+#define APPROACH_MAX_MM    300    // safety net: grip anyway after driving this far without seeing it
+
+// Pickup and dropoff (times in loop turns: 50 = 1 s)
+#define GRIP_POWER         30     // % power for the gripper arm.  + = open, - = close
+                                  // (if it moves the other way: swap the arm motor's two wires)
+#define GRIP_OPEN_LOOPS    40     // at the green marker: open the gripper for 0.8 s (car stands still)
+
+// What the arm does at the trash, step by step (one line = one movement).
+// Change the order, add or remove lines, or change the times here - nothing else needs to change.
+//      power         loop turns (50 = 1 s)
+struct ArmStep { int8_t power; uint8_t loops; };
+static const ArmStep pickup_steps[] = {
+    { -GRIP_POWER,   40 },        // 1. close: grab the ball and put it up into the container (0.8 s)
+    {  0,            25 },        // 2. wait 0.5 s
+    {  GRIP_POWER,   40 },        // 3. open: let go of the ball (0.8 s)
+    { -GRIP_POWER,   40 },        // 4. close again: arm back to its driving position (0.8 s)
+};
+#define PICKUP_STEP_COUNT  (sizeof(pickup_steps) / sizeof(pickup_steps[0]))
+#define CONTAINER_POWER    30
+#define CONTAINER_UP_LOOPS   75   // raise the container for 1.5 s
+#define CONTAINER_WAIT_LOOPS 25   // wait 0.5 s at the top
+#define CONTAINER_DOWN_LOOPS 75   // lower it for 1.5 s
+
+#define CONTAINER_CHECK_LOOPS 50  // read the container sensor once per second (only while standing)
+
+// =====================================================================================
+
+// States from communication.cpp (must match)
+#define STATE_STANDBY     0
+#define STATE_TO_PICKUP   1
+#define STATE_PICKUP      2
+#define STATE_TO_DROPOFF  3
+#define STATE_DROPOFF     4
+
+// Encoder ticks per wheel for a SWEEP_DEG turn on the spot:
+// each wheel rolls (wheel base / 2) x angle; one wheel turn = pi x diameter.
+#define SWEEP_TICKS ((int32_t)WHEEL_BASE_MM * SWEEP_DEG * TICKS_PER_REV / (360L * WHEEL_DIAMETER_MM))
+
+// Encoder ticks for APPROACH_MAX_MM: distance / (pi x diameter) x ticks per turn  (pi ~ 22/7)
+#define APPROACH_MAX_TICKS ((int32_t)APPROACH_MAX_MM * TICKS_PER_REV * 7 / (22L * WHEEL_DIAMETER_MM))
+
+// What the driving loop is doing right now
+enum Phase {
+    PH_IDLE,            // standing still, waiting for Start
+    PH_SWEEP_RIGHT,     // calibration: turn right
+    PH_SWEEP_LEFT,      // calibration: turn left (twice as far)
+    PH_SWEEP_BACK,      // calibration: turn right back to the middle
+    PH_FOLLOW,          // following the line
+    PH_OPEN,            // at the green marker: standing still, opening the gripper
+    PH_APPROACH,        // gripper open: slowly following the line, looking for the trash
+    PH_GRIP,            // trash found: the arm runs through pickup_steps[]
+    PH_WAIT_PICKUP,     // the website shows "Pickup" for 1 s (comm counts it down)
+    PH_CONTAINER_UP,    // at the end marker: raising the container
+    PH_CONTAINER_WAIT,
+    PH_CONTAINER_DOWN,
+    PH_WAIT_DROPOFF     // the website shows "Dropoff" for 1 s, then the route is finished
+};
+
+static Phase    phase        = PH_IDLE;
+static uint16_t phase_loops  = 0;       // loop turns spent in the current phase
+static uint8_t  marker_count = 0;       // marker colour seen this many loops in a row
+static uint8_t  arm_step     = 0;       // which line of pickup_steps[] the arm is doing now
+
+static uint16_t line_min     = 0xFFFF;  // darkest reading in the sweep
+static uint16_t line_max     = 0;       // brightest reading in the sweep
+static int32_t  threshold    = DEFAULT_THRESHOLD;   // halfway between line and floor
+static int32_t  half_range   = DEFAULT_HALF_RANGE;  // half the difference line <-> floor
+
+static uint8_t  container_sensor_ok = 0;
+
+
+// ---------- small helpers ----------
+
+static void go_to(Phase p)
+{
+    phase       = p;
+    phase_loops = 0;
 }
 
-
-// Send a message to Tera Term
-static void uart_send(const char *s) {
-
-    while (*s) {
-
-        // Wait until UART is ready to send
-        while (!(UCSR0A & (1 << UDRE0)));
-
-        // Send the next character
-        UDR0 = *s++;
-    }
+// Both wheels: left and right power (-100..100). Opposite signs = turn on the spot.
+static void drive(int8_t left, int8_t right)
+{
+    motor_power(MOTOR_LEFT,  left);
+    motor_power(MOTOR_RIGHT, right);
 }
 
+// Encoder values at the start of the current sweep step (instead of resetting the encoders,
+// so the counts the Pi receives never jump back to 0)
+static int32_t start_left  = 0;
+static int32_t start_right = 0;
 
-int main(void) {
+// Remember where the wheels are now; wheel_ticks() counts from here
+static void mark_start(void)
+{
+    start_left  = read_encoder(MOTOR_LEFT);
+    start_right = read_encoder(MOTOR_RIGHT);
+}
 
-    char buf[100];
+// How far the wheels have turned since mark_start() (average of both, always positive)
+static int32_t wheel_ticks(void)
+{
+    int32_t l = read_encoder(MOTOR_LEFT)  - start_left;
+    int32_t r = read_encoder(MOTOR_RIGHT) - start_right;
+    if (l < 0) l = -l;
+    if (r < 0) r = -r;
+    return (l + r) / 2;
+}
 
-    // Set up communication
-    uart_init();
-    i2c_init();
-
-    // Close all multiplexer channels before starting
+// Brightness under the sensor (the "clear" channel of the colour sensor)
+static uint16_t read_brightness(void)
+{
+    uint8_t data[2];
+    select_channel(COLOR_SENSOR_CHANNEL);
+    read_multiple_bytes(COLORSENSOR_ADDRESS, 0xB4, data, 2);
     close_channels();
+    return ((uint16_t)data[1] << 8) | data[0];
+}
 
-    _delay_ms(200);
+// Remember the darkest and brightest reading during the sweep
+static void sweep_sample(void)
+{
+    uint16_t c = read_brightness();
+    if (c < line_min) line_min = c;
+    if (c > line_max) line_max = c;
+}
 
-    // Set up the colour sensor
+// True when the wanted marker colour has been seen MARKER_NEEDED loops in a row
+static bool marker_seen(Color wanted)
+{
+    if (detect_color() == wanted) {
+        if (marker_count < 255) marker_count++;
+    } else {
+        marker_count = 0;
+    }
+    return marker_count >= MARKER_NEEDED;
+}
+
+// One step of line following: steer by how far the brightness is from the threshold.
+// base = forward power (BASE_POWER normally, APPROACH_POWER while looking for the trash)
+static void follow_line(int16_t base)
+{
+    int32_t error = ((int32_t)read_brightness() - threshold) * 100 / half_range;   // about -100..100
+    if (error > 100)  error = 100;
+    if (error < -100) error = -100;
+
+    int16_t correction = (int16_t)(error * STEER_GAIN / 100) * STEER_SIGN;
+
+    int16_t left  = base + correction;
+    int16_t right = base - correction;
+
+    if (left < 0)    left = 0;          // no wheel goes backwards while following
+    if (right < 0)   right = 0;
+    if (left > 100)  left = 100;
+    if (right > 100) right = 100;
+
+    drive((int8_t)left, (int8_t)right);
+}
+
+
+// ---------- the driving loop: called once per loop turn ----------
+
+static void drive_step(void)
+{
+    uint8_t state = comm_get_state();
+
+    // Stop on the website (or no Start yet): everything stands still.
+    // The phase is kept, so Start continues where the car was.
+    if (comm_motors_blocked()) {
+        stop_all_motors();
+        if (phase == PH_WAIT_DROPOFF && state == STATE_STANDBY) {
+            go_to(PH_IDLE);                         // route finished (comm blocks the motors at the end)
+        }
+        return;
+    }
+
+    phase_loops++;
+
+    switch (phase) {
+
+    case PH_IDLE:
+        drive(0, 0);
+        if (state == STATE_TO_PICKUP) {             // Start was pressed: a new route
+            line_min = 0xFFFF;
+            line_max = 0;
+            mark_start();
+            go_to(PH_SWEEP_RIGHT);
+        }
+        break;
+
+    // --- calibration sweep: right, left, back to the middle ---
+    case PH_SWEEP_RIGHT:
+        sweep_sample();
+        drive(SWEEP_POWER, -SWEEP_POWER);
+        if (wheel_ticks() >= SWEEP_TICKS) {
+            mark_start();
+            go_to(PH_SWEEP_LEFT);
+        }
+        break;
+
+    case PH_SWEEP_LEFT:
+        sweep_sample();
+        drive(-SWEEP_POWER, SWEEP_POWER);
+        if (wheel_ticks() >= 2 * SWEEP_TICKS) {
+            mark_start();
+            go_to(PH_SWEEP_BACK);
+        }
+        break;
+
+    case PH_SWEEP_BACK:
+        sweep_sample();
+        drive(SWEEP_POWER, -SWEEP_POWER);
+        if (wheel_ticks() >= SWEEP_TICKS) {
+            drive(0, 0);
+            if (line_max > line_min && (line_max - line_min) >= MIN_CONTRAST) {
+                threshold  = ((int32_t)line_min + line_max) / 2;
+                half_range = ((int32_t)line_max - line_min) / 2;
+            } else {
+                threshold  = DEFAULT_THRESHOLD;       // saw no line: use the fixed values
+                half_range = DEFAULT_HALF_RANGE;
+            }
+            marker_count = 0;
+            go_to(PH_FOLLOW);
+        }
+        break;
+
+    // --- following the line, looking for the next marker ---
+    case PH_FOLLOW:
+        follow_line(BASE_POWER);
+
+        if (state == STATE_TO_PICKUP && marker_seen(PICKUP_COLOR)) {
+            drive(0, 0);
+            marker_count = 0;
+            go_to(PH_OPEN);                         // green: stop and open the gripper first
+        }
+        else if (state == STATE_TO_DROPOFF && marker_seen(END_COLOR)) {
+            drive(0, 0);
+            marker_count = 0;
+            go_to(PH_CONTAINER_UP);
+        }
+        break;
+
+    // --- pickup ---
+    case PH_OPEN:
+        drive(0, 0);
+        motor_power(MOTOR_ARM, GRIP_POWER);         // open (set again every loop, so it restarts after a Stop)
+        if (phase_loops >= GRIP_OPEN_LOOPS) {
+            motor_power(MOTOR_ARM, 0);
+            mark_start();                           // the safety net counts from here
+            go_to(PH_APPROACH);                     // gripper open: now look for the trash
+        }
+        break;
+
+    case PH_APPROACH:
+        follow_line(APPROACH_POWER);                // keep following the line, slowly
+        {
+            float cm = measure_distance_cm();       // front ultrasonic sensor, takes about 120 ms
+            bool found   = (cm > 0 && cm < GRIP_DISTANCE_CM);
+            bool too_far = (wheel_ticks() >= APPROACH_MAX_TICKS);
+            if (found || too_far) {
+                drive(0, 0);                        // stop in front of the trash
+                arm_step = 0;                       // start with the first line of pickup_steps[]
+                go_to(PH_GRIP);
+            }
+        }
+        break;
+
+    case PH_GRIP:
+        drive(0, 0);
+        motor_power(MOTOR_ARM, pickup_steps[arm_step].power);   // set again every loop, so it restarts after a Stop
+        if (phase_loops >= pickup_steps[arm_step].loops) {
+            arm_step++;                             // this movement is done: next line of the table
+            phase_loops = 0;
+            if (arm_step >= PICKUP_STEP_COUNT) {    // all movements done
+                motor_power(MOTOR_ARM, 0);
+                comm_gripper_activated();           // website: "Pickup" for 1 s, then "to dropoff"
+                go_to(PH_WAIT_PICKUP);
+            }
+        }
+        break;
+
+    case PH_WAIT_PICKUP:
+        drive(0, 0);
+        if (state == STATE_TO_DROPOFF) {            // comm has counted down the 1 s
+            marker_count = 0;
+            go_to(PH_FOLLOW);
+        } else if (state == STATE_TO_PICKUP) {
+            comm_gripper_activated();               // a Stop came in at that exact moment: tell comm again
+        }
+        break;
+
+    // --- dropoff ---
+    case PH_CONTAINER_UP:
+        drive(0, 0);
+        motor_power(MOTOR_CONTAINER, CONTAINER_POWER);
+        if (phase_loops >= CONTAINER_UP_LOOPS) {
+            motor_power(MOTOR_CONTAINER, 0);
+            go_to(PH_CONTAINER_WAIT);
+        }
+        break;
+
+    case PH_CONTAINER_WAIT:
+        drive(0, 0);
+        if (phase_loops >= CONTAINER_WAIT_LOOPS) {
+            go_to(PH_CONTAINER_DOWN);
+        }
+        break;
+
+    case PH_CONTAINER_DOWN:
+        drive(0, 0);
+        motor_power(MOTOR_CONTAINER, -CONTAINER_POWER);
+        if (phase_loops >= CONTAINER_DOWN_LOOPS) {
+            motor_power(MOTOR_CONTAINER, 0);
+            comm_dropoff_activated();               // website: "Dropoff" for 1 s, then Standby
+            go_to(PH_WAIT_DROPOFF);
+        }
+        break;
+
+    case PH_WAIT_DROPOFF:
+        drive(0, 0);
+        if (state == STATE_STANDBY) {               // route finished
+            go_to(PH_IDLE);
+        } else if (state == STATE_TO_DROPOFF) {
+            comm_dropoff_activated();               // a Stop came in at that exact moment: tell comm again
+        }
+        break;
+    }
+}
+
+
+int main(void)
+{
+    // If the watchdog restarted the chip, switch it off first (it stays on after a watchdog reset)
+    MCUSR = 0;
+    wdt_disable();
+
+    motor_setup();                      // the 4 motors, all stopped
+    encoder_setup();                    // the 2 wheel encoders (counting starts now)
+
+    comm_init();                        // UART to the Pi + 10 ms timer: telemetry starts now
+
+    // Watchdog: if the program ever hangs (e.g. a sensor stops answering on I2C),
+    // the chip restarts after 1 s. After a restart the motors are off and the car waits for Start.
+    wdt_enable(WDTO_1S);
+
+    i2c_init();
+    multiplexer_setup();
+    wdt_reset();
+
     colorSensor_setup();
+    wdt_reset();
 
-    // Set up the distance sensor and check for errors
-    if (distanceSensor_setup() != 0) {
+    container_sensor_ok = 1;            // ultrasonic sensor in the container: needs no setup
+    wdt_reset();
 
-        uart_send("Distance sensor setup failed\r\n");
-
-        return 1;
-    }
-
-    // Continuously read data from all three sensors
-    while (1) {
-
-        // Measure the ultrasonic distance
-        float distance = measure_distance_cm();
-
-        // Convert the distance into text
-        snprintf(buf, sizeof buf,
-                 "Distance: %u cm\r\n",
-                 (unsigned int)distance);
-
-        uart_send(buf);
-
-
-        // Identify the colour
-        Color color = detect_color();
-
-        if (color == BLUE) {
-            uart_send("Colour: BLUE\r\n");
-        }
-        else if (color == GREEN) {
-            uart_send("Colour: GREEN\r\n");
-        }
-        else if (color == RED) {
-            uart_send("Colour: RED\r\n");
-        }
-        else {
-            uart_send("Colour: UNKNOWN\r\n");
-        }
-
-
-        // Check if the waste container is full
-        int8_t full = container_status();
-
-        if (full == 1) {
-            uart_send("Container FULL\r\n");
-        }
-        else if (full == 0) {
-            uart_send("Container NOT FULL\r\n");
-        }
-
-        // Separate each set of sensor measurements
-        uart_send("--------------------\r\n");
-
-        // Wait before reading the sensors again
-        _delay_ms(1000);
-    }
-}
-
-/*
-#ifndef F_CPU
-#define F_CPU 16000000UL
-#endif
-
-#include <avr/io.h>
-#include <util/delay.h>
-#include <stdio.h>
-
-#include "i2c.h"
-#include "multiplexer.h"
-#include "distanceSensor.h"
-#include "ultrasonicSensor.h"
-#include "colorSensor.h"
-
-static void uart_init(void) {
-
-    UBRR0 = 103;
-    UCSR0B = (1 << TXEN0);
-    UCSR0C = (1 << UCSZ01) | (1 << UCSZ00);
-}
-
-static void uart_send(const char *s) {
-
-    while (*s) {
-
-        while (!(UCSR0A & (1 << UDRE0)));
-
-        UDR0 = *s++;
-    }
-}
-
-int main(void) {
-
-    uart_init();
-    i2c_init();
-    tca_close();
-
-    _delay_ms(200);
-
-    if (vl53_setup() != 0)
-        return 1;
+    uint8_t container_timer = 0;
 
     while (1) {
+        wdt_reset();
 
-        int8_t full = is_container_full();
+        drive_step();                   // decide what the motors should do
 
-        if (full == 1) {
-            uart_send("Container FULL\r\n");
+        // Container sensor: only while the car stands still, so line following is not delayed
+        bool standing = comm_motors_blocked() || phase == PH_IDLE ||
+                        phase == PH_WAIT_PICKUP || phase == PH_WAIT_DROPOFF;
+        if (container_sensor_ok && standing) {
+            if (++container_timer >= CONTAINER_CHECK_LOOPS) {
+                container_timer = 0;
+                float cm = measure_distance2_cm();                  // takes about 120 ms
+                comm_container_reading(cm < FULL_THRESHOLD_CM ? 1 : 0);
+            }
         }
-        else if (full == 0) {
-            uart_send("Container NOT FULL\r\n");
-        }
 
-        _delay_ms(1000);
+        _delay_ms(LOOP_MS);
     }
 }
-*/
-
-/*
-
-int main(void) {
-
-    uart_init();
-    uart_send("Program started\r\n");
-
-    i2c_init();
-    uart_send("I2C initialized\r\n");
-
-    tca_close();
-    uart_send("Multiplexer closed\r\n");
-
-    // int8_t vl53_ok = vl53_setup();
-    // uart_send("Distance sensor setup finished\r\n");
-
-    tcs_init();
-    uart_send("Colour sensor initialized\r\n");
-
-    char buf[100];
-    uint16_t col[4];
-    uart_send("Checking VL53L0X\r\n");
-
-    snprintf(buf, sizeof buf, "VL53 ID: %02X\r\n",
-        vl53_id(TOF_CHANNEL));
-
-    uart_send(buf);
-    uart_send("Starting VL53 setup\r\n");
-
-    int8_t vl53_ok = vl53_setup();
-
-    snprintf(buf, sizeof buf, "VL53 setup: %d\r\n", vl53_ok);
-
-    uart_send(buf);
-
-    snprintf(buf, sizeof buf, "TCS ID: %02X\r\n", tcs_id());
-    uart_send(buf);
-
-    while (1) {
-
-    uart_send("Starting ultrasonic measurement\r\n");
-
-    float distance = us_cm(US_FRONT_CHANNEL);
-
-    uart_send("Ultrasonic measurement finished\r\n");
-
-    snprintf(buf, sizeof buf, "Distance: %u cm\r\n",
-            (unsigned int)distance);
-
-    uart_send(buf);
-
-        /* Colour sensor test 
-        tcs_read(col);
-
-        snprintf(buf, sizeof buf,
-                 "C: %u R: %u G: %u B: %u\r\n",
-                 col[0], col[1], col[2], col[3]);
-
-        uart_send(buf);
-
-        Color color = detect_color();
-
-        if (color == BLUE) {
-            uart_send("BLUE\r\n");
-        }
-        else if (color == GREEN) {
-            uart_send("GREEN\r\n");
-        }
-        else if (color == RED) {
-            uart_send("RED\r\n");
-        }
-        else {
-            uart_send("UNKNOWN\r\n");
-        }
-
-        /* VL53L0X test
-if (vl53_ok == 0) {
-
-    uint16_t distance_mm = vl53_read_mm(TOF_CHANNEL);
-snprintf(buf, sizeof buf,
-         "VL53 raw distance: %u mm\r\n",
-         distance_mm);
-
-uart_send(buf);
-
-    if (distance_mm >= 8190) {
-        uart_send("VL53 measurement error\r\n");
-    }
-    else {
-        snprintf(buf, sizeof buf,
-                 "ToF distance: %u mm\r\n", distance_mm);
-
-        uart_send(buf);
-
-        if (distance_mm < FULL_THRESHOLD_MM) {
-            uart_send("Container FULL\r\n");
-        }
-        else {
-            uart_send("Container NOT FULL\r\n");
-        }
-    }
-}
-
-        uart_send("--------------------\r\n");
-
-        _delay_ms(1000);
-    }
-}*/
