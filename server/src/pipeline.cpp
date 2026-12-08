@@ -34,6 +34,8 @@ void Pipeline::onTelemetry(const msg::Telemetry& t, double nowS) {
     const bool wasPaused = (prevFlags_ & msg::kFlagPaused) != 0, isPaused = (t.flags & msg::kFlagPaused) != 0;
     if (isPaused && !wasPaused) addEvent("PAUSED", s, nowS);
     if (!isPaused && wasPaused) addEvent("RESUMED", s, nowS);
+    const bool wasFull = (prevFlags_ & msg::kFlagContainerFull) != 0, isFull = (t.flags & msg::kFlagContainerFull) != 0;
+    if (isFull && !wasFull) addEvent("CONTAINER_FULL", s, nowS);                // beholderen er blevet fuld
     prevFlags_ = t.flags;
     prevColour_ = t.colour;
     prevState_ = t.state;
