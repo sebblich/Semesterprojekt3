@@ -1,8 +1,8 @@
 // drive_loop.cpp: the car's main program (TrashWagon, ATmega328PB on our PCB)
 //
 // What it does:
-//   Start on the website -> the car checks the line (small left/right sweep), then follows
-//   the BLUE line to the GREEN marker, stops and opens the gripper, then drives on slowly and
+//   Start on the website -> the car follows the BLUE tape by its colour (sensor on the LEFT edge
+//   of the tape; the old start sweep is switched off) to the GREEN marker, stops and opens the gripper, then drives on slowly and
 //   looks for the trash with the front ultrasonic sensor. At the trash the arm runs through
 //   pickup_steps[] (close, wait, open, close again), then the car follows the line to the RED marker,
 //   tips the container, and the route is finished (Standby).
@@ -38,26 +38,34 @@
 
 // Line following
 #define BASE_POWER         30     // % forward power while following the line (slow = safer)
-#define STEER_GAIN         25     // % extra power on one wheel / less on the other at full error
-#define STEER_SIGN         1      // 1 = follow the LEFT edge of a DARK line on a light floor.
-                                  // If the car turns AWAY from the line, change to -1.
+// NO TURNING (straight test): steering settings switched off
+// #define STEER_GAIN         25     // % extra power on one wheel / less on the other at full error
+// #define STEER_SIGN         1      // 1 = follow the LEFT edge of a DARK line on a light floor.
+//                                   // If the car turns AWAY from the line, change to -1.
+
+// FOLLOW BLUE: steer by the colour the sensor sees (sensor on the LEFT edge of the blue tape)
+#define STEER_POWER        10     // % one wheel gets more and the other less when correcting
+                                  // (wiggles too much: smaller; loses the tape in curves: bigger)
+#define LINE_SIDE          1      // 1 = sensor on the LEFT edge of the tape.
+                                  // If the car drives AWAY from the tape, change to -1.
 
 // Markers on the line (colours from colorSensor.h: BLUE, GREEN, RED)
 #define PICKUP_COLOR       GREEN
 #define END_COLOR          RED
 #define MARKER_NEEDED      5      // same colour 5 loops in a row (5 x 20 ms = 100 ms) before we trust it
 
+// NO TURNING (straight test): sweep settings switched off
 // Calibration sweep at the start of each route: the car turns a little right, left, and back,
 // and remembers the brightest (floor) and darkest (line) reading.
-#define SWEEP_DEG          25     // how far it turns to each side (degrees)
-#define SWEEP_POWER        25     // % power while sweeping
-#define MIN_CONTRAST       100    // if line and floor differ less than this, the sweep "saw no line"
-#define DEFAULT_THRESHOLD  1000   // used when the sweep saw no line (raw clear-channel value)
-#define DEFAULT_HALF_RANGE 500
+// #define SWEEP_DEG          25     // how far it turns to each side (degrees)
+// #define SWEEP_POWER        25     // % power while sweeping
+// #define MIN_CONTRAST       100    // if line and floor differ less than this, the sweep "saw no line"
+// #define DEFAULT_THRESHOLD  1000   // used when the sweep saw no line (raw clear-channel value)
+// #define DEFAULT_HALF_RANGE 500
 
 // Wheel geometry (placeholders until measured; only used for the sweep angle)
 #define WHEEL_DIAMETER_MM  56
-#define WHEEL_BASE_MM      120    // distance between the two wheels
+// #define WHEEL_BASE_MM      120    // distance between the two wheels (NO TURNING: only used by the sweep)
 #define TICKS_PER_REV      720    // motor.cpp counts every edge of A and B. Check: turn one wheel
                                   // once by hand and read the count.
 
@@ -99,9 +107,10 @@ static const ArmStep pickup_steps[] = {
 #define STATE_TO_DROPOFF  3
 #define STATE_DROPOFF     4
 
+// NO TURNING (straight test): switched off
 // Encoder ticks per wheel for a SWEEP_DEG turn on the spot:
 // each wheel rolls (wheel base / 2) x angle; one wheel turn = pi x diameter.
-#define SWEEP_TICKS ((int32_t)WHEEL_BASE_MM * SWEEP_DEG * TICKS_PER_REV / (360L * WHEEL_DIAMETER_MM))
+// #define SWEEP_TICKS ((int32_t)WHEEL_BASE_MM * SWEEP_DEG * TICKS_PER_REV / (360L * WHEEL_DIAMETER_MM))
 
 // Encoder ticks for APPROACH_MAX_MM: distance / (pi x diameter) x ticks per turn  (pi ~ 22/7)
 #define APPROACH_MAX_TICKS ((int32_t)APPROACH_MAX_MM * TICKS_PER_REV * 7 / (22L * WHEEL_DIAMETER_MM))
@@ -109,9 +118,10 @@ static const ArmStep pickup_steps[] = {
 // What the driving loop is doing right now
 enum Phase {
     PH_IDLE,            // standing still, waiting for Start
-    PH_SWEEP_RIGHT,     // calibration: turn right
-    PH_SWEEP_LEFT,      // calibration: turn left (twice as far)
-    PH_SWEEP_BACK,      // calibration: turn right back to the middle
+    // NO TURNING (straight test): sweep phases switched off
+    // PH_SWEEP_RIGHT,     // calibration: turn right
+    // PH_SWEEP_LEFT,      // calibration: turn left (twice as far)
+    // PH_SWEEP_BACK,      // calibration: turn right back to the middle
     PH_FOLLOW,          // following the line
     PH_OPEN,            // at the green marker: standing still, opening the gripper
     PH_APPROACH,        // gripper open: slowly following the line, looking for the trash
@@ -128,10 +138,11 @@ static uint16_t phase_loops  = 0;       // loop turns spent in the current phase
 static uint8_t  marker_count = 0;       // marker colour seen this many loops in a row
 static uint8_t  arm_step     = 0;       // which line of pickup_steps[] the arm is doing now
 
-static uint16_t line_min     = 0xFFFF;  // darkest reading in the sweep
-static uint16_t line_max     = 0;       // brightest reading in the sweep
-static int32_t  threshold    = DEFAULT_THRESHOLD;   // halfway between line and floor
-static int32_t  half_range   = DEFAULT_HALF_RANGE;  // half the difference line <-> floor
+// NO TURNING (straight test): only used for steering and the sweep
+// static uint16_t line_min     = 0xFFFF;  // darkest reading in the sweep
+// static uint16_t line_max     = 0;       // brightest reading in the sweep
+// static int32_t  threshold    = DEFAULT_THRESHOLD;   // halfway between line and floor
+// static int32_t  half_range   = DEFAULT_HALF_RANGE;  // half the difference line <-> floor
 
 static uint8_t  container_sensor_ok = 0;
 
@@ -173,28 +184,30 @@ static int32_t wheel_ticks(void)
     return (l + r) / 2;
 }
 
-// Brightness under the sensor (the "clear" channel of the colour sensor)
-static uint16_t read_brightness(void)
-{
-    uint8_t data[2];
-    select_channel(COLOR_SENSOR_CHANNEL);
-    read_multiple_bytes(COLORSENSOR_ADDRESS, 0xB4, data, 2);
-    close_channels();
-    return ((uint16_t)data[1] << 8) | data[0];
-}
-
-// Remember the darkest and brightest reading during the sweep
-static void sweep_sample(void)
-{
-    uint16_t c = read_brightness();
-    if (c < line_min) line_min = c;
-    if (c > line_max) line_max = c;
-}
+// NO TURNING (straight test): only used for steering and the sweep
+// // Brightness under the sensor (the "clear" channel of the colour sensor)
+// static uint16_t read_brightness(void)
+// {
+//     uint8_t data[2];
+//     select_channel(COLOR_SENSOR_CHANNEL);
+//     read_multiple_bytes(COLORSENSOR_ADDRESS, 0xB4, data, 2);
+//     close_channels();
+//     return ((uint16_t)data[1] << 8) | data[0];
+// }
+//
+// // Remember the darkest and brightest reading during the sweep
+// static void sweep_sample(void)
+// {
+//     uint16_t c = read_brightness();
+//     if (c < line_min) line_min = c;
+//     if (c > line_max) line_max = c;
+// }
 
 // True when the wanted marker colour has been seen MARKER_NEEDED loops in a row
-static bool marker_seen(Color wanted)
+// (FOLLOW BLUE: gets the colour that was already read, so the sensor is read once per loop)
+static bool marker_seen(Color seen, Color wanted)
 {
-    if (detect_color() == wanted) {
+    if (seen == wanted) {
         if (marker_count < 255) marker_count++;
     } else {
         marker_count = 0;
@@ -202,15 +215,22 @@ static bool marker_seen(Color wanted)
     return marker_count >= MARKER_NEEDED;
 }
 
-// One step of line following: steer by how far the brightness is from the threshold.
+// One step of line following: steer by the colour under the sensor (FOLLOW BLUE).
 // base = forward power (BASE_POWER normally, APPROACH_POWER while looking for the trash)
-static void follow_line(int16_t base)
+// seen = the colour the sensor sees right now
+//   tape (BLUE, or a GREEN/RED marker) -> the car is too far right -> steer a little left
+//   floor (UNKNOWN)                    -> the car is too far left  -> steer a little right
+static void follow_line(int16_t base, Color seen)
 {
-    int32_t error = ((int32_t)read_brightness() - threshold) * 100 / half_range;   // about -100..100
-    if (error > 100)  error = 100;
-    if (error < -100) error = -100;
+    // Old brightness steering (switched off):
+    // int32_t error = ((int32_t)read_brightness() - threshold) * 100 / half_range;   // about -100..100
+    // if (error > 100)  error = 100;
+    // if (error < -100) error = -100;
+    //
+    // int16_t correction = (int16_t)(error * STEER_GAIN / 100) * STEER_SIGN;
 
-    int16_t correction = (int16_t)(error * STEER_GAIN / 100) * STEER_SIGN;
+    bool on_tape = (seen == BLUE || seen == GREEN || seen == RED);   // markers lie on the tape too
+    int16_t correction = (on_tape ? -STEER_POWER : STEER_POWER) * LINE_SIDE;
 
     int16_t left  = base + correction;
     int16_t right = base - correction;
@@ -247,64 +267,71 @@ static void drive_step(void)
     case PH_IDLE:
         drive(0, 0);
         if (state == STATE_TO_PICKUP) {             // Start was pressed: a new route
-            line_min = 0xFFFF;
-            line_max = 0;
+            // line_min = 0xFFFF;                  // NO TURNING: sweep switched off
+            // line_max = 0;
             mark_start();
-            go_to(PH_SWEEP_RIGHT);
-        }
-        break;
-
-    // --- calibration sweep: right, left, back to the middle ---
-    case PH_SWEEP_RIGHT:
-        sweep_sample();
-        drive(SWEEP_POWER, -SWEEP_POWER);
-        if (wheel_ticks() >= SWEEP_TICKS) {
-            mark_start();
-            go_to(PH_SWEEP_LEFT);
-        }
-        break;
-
-    case PH_SWEEP_LEFT:
-        sweep_sample();
-        drive(-SWEEP_POWER, SWEEP_POWER);
-        if (wheel_ticks() >= 2 * SWEEP_TICKS) {
-            mark_start();
-            go_to(PH_SWEEP_BACK);
-        }
-        break;
-
-    case PH_SWEEP_BACK:
-        sweep_sample();
-        drive(SWEEP_POWER, -SWEEP_POWER);
-        if (wheel_ticks() >= SWEEP_TICKS) {
-            drive(0, 0);
-            if (line_max > line_min && (line_max - line_min) >= MIN_CONTRAST) {
-                threshold  = ((int32_t)line_min + line_max) / 2;
-                half_range = ((int32_t)line_max - line_min) / 2;
-            } else {
-                threshold  = DEFAULT_THRESHOLD;       // saw no line: use the fixed values
-                half_range = DEFAULT_HALF_RANGE;
-            }
+            // NO TURNING (straight test): skip the left/right sweep. Remove the // to turn it back on.
+            // go_to(PH_SWEEP_RIGHT);
             marker_count = 0;
-            go_to(PH_FOLLOW);
+            go_to(PH_FOLLOW);                       // no sweep: start following the blue tape right away
         }
         break;
+
+    // NO TURNING (straight test): the whole sweep is switched off
+    // // --- calibration sweep: right, left, back to the middle ---
+    // case PH_SWEEP_RIGHT:
+    //     sweep_sample();
+    //     drive(SWEEP_POWER, -SWEEP_POWER);
+    //     if (wheel_ticks() >= SWEEP_TICKS) {
+    //         mark_start();
+    //         go_to(PH_SWEEP_LEFT);
+    //     }
+    //     break;
+    //
+    // case PH_SWEEP_LEFT:
+    //     sweep_sample();
+    //     drive(-SWEEP_POWER, SWEEP_POWER);
+    //     if (wheel_ticks() >= 2 * SWEEP_TICKS) {
+    //         mark_start();
+    //         go_to(PH_SWEEP_BACK);
+    //     }
+    //     break;
+    //
+    // case PH_SWEEP_BACK:
+    //     sweep_sample();
+    //     drive(SWEEP_POWER, -SWEEP_POWER);
+    //     if (wheel_ticks() >= SWEEP_TICKS) {
+    //         drive(0, 0);
+    //         if (line_max > line_min && (line_max - line_min) >= MIN_CONTRAST) {
+    //             threshold  = ((int32_t)line_min + line_max) / 2;
+    //             half_range = ((int32_t)line_max - line_min) / 2;
+    //         } else {
+    //             threshold  = DEFAULT_THRESHOLD;       // saw no line: use the fixed values
+    //             half_range = DEFAULT_HALF_RANGE;
+    //         }
+    //         marker_count = 0;
+    //         go_to(PH_FOLLOW);
+    //     }
+    //     break;
 
     // --- following the line, looking for the next marker ---
     case PH_FOLLOW:
-        follow_line(BASE_POWER);
+    {
+        Color seen = detect_color();                // read the colour sensor once per loop
+        follow_line(BASE_POWER, seen);
 
-        if (state == STATE_TO_PICKUP && marker_seen(PICKUP_COLOR)) {
+        if (state == STATE_TO_PICKUP && marker_seen(seen, PICKUP_COLOR)) {
             drive(0, 0);
             marker_count = 0;
             go_to(PH_OPEN);                         // green: stop and open the gripper first
         }
-        else if (state == STATE_TO_DROPOFF && marker_seen(END_COLOR)) {
+        else if (state == STATE_TO_DROPOFF && marker_seen(seen, END_COLOR)) {
             drive(0, 0);
             marker_count = 0;
             go_to(PH_CONTAINER_UP);
         }
         break;
+    }
 
     // --- pickup ---
     case PH_OPEN:
@@ -318,7 +345,7 @@ static void drive_step(void)
         break;
 
     case PH_APPROACH:
-        follow_line(APPROACH_POWER);                // keep following the line, slowly
+        follow_line(APPROACH_POWER, detect_color());   // keep following the line, slowly
         {
             float cm = measure_distance_cm();       // front ultrasonic sensor, takes about 120 ms
             bool found   = (cm > 0 && cm < GRIP_DISTANCE_CM);
