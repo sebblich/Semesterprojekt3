@@ -1,5 +1,5 @@
 # Compiler and AVR utility tools
-CC = avr-gcc
+CXX = avr-g++
 OBJCOPY = avr-objcopy
 SIZE = avr-size
 
@@ -8,20 +8,20 @@ MCU = atmega328pb
 F_CPU = 8000000UL
 
 # Compiler flags
-CFLAGS = -mmcu=$(MCU)
-CFLAGS += -DF_CPU=$(F_CPU)
-CFLAGS += -Wall
-CFLAGS += -Wextra
-CFLAGS += -Os
-CFLAGS += -std=c11
-CFLAGS += -Iinclude
+CXXFLAGS = -mmcu=$(MCU)
+CXXFLAGS += -DF_CPU=$(F_CPU)
+CXXFLAGS += -Wall
+CXXFLAGS += -Wextra
+CXXFLAGS += -Os
+CXXFLAGS += -std=c++11
+CXXFLAGS += -Iinclude
 
 # Output filename
 TARGET = firmware
 
-# Automatically find all .c files in src/
-SRC = $(wildcard src/*.c)
-OBJ = $(patsubst src/%.c,build/%.o,$(SRC))
+# Automatically find all .cpp files in src/
+SRC = $(wildcard src/*.cpp)
+OBJ = $(patsubst src/%.cpp,build/%.o,$(SRC))
 
 .PHONY: all clean
 
@@ -37,12 +37,12 @@ build/$(TARGET).hex: build/$(TARGET).elf
 
 # Link object files and display memory usage
 build/$(TARGET).elf: $(OBJ) | build
-	$(CC) $(CFLAGS) $^ -o $@
+	$(CXX) $(CXXFLAGS) $^ -o $@
 	$(SIZE) $@
 
-# Compile each .c file into an object file
-build/%.o: src/%.c | build
-	$(CC) $(CFLAGS) -c $< -o $@
+# Compile each .cpp file into an object file
+build/%.o: src/%.cpp | build
+	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 # Remove generated build artifacts
 clean:
