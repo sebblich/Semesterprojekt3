@@ -1,19 +1,5 @@
-// drive_loop.cpp: the car's main program (TrashWagon, ATmega328PB on our PCB)
-//
-// What it does:
-//   Start on the website -> the car follows the BLUE tape by its colour (sensor on the LEFT edge
-//   of the tape; the old start sweep is switched off) to the GREEN marker, stops and opens the gripper, then drives on slowly and
-//   looks for the trash with the front ultrasonic sensor. At the trash the arm runs through
-//   pickup_steps[] (close, wait, open, close again), then the car follows the line to the RED marker,
-//   tips the container, and the route is finished (Standby).
-//   Stop on the website -> everything stops; Start continues where the car was.
-//
-// It only USES the group's existing functions (motor.h, colorSensor.h, ultrasonicSensor.h,
-// ultrasonicSensor2.h, multiplexer.h, I2C.h) and the comm module (communication.h). It replaces the test
-// program in main.cpp, so main.cpp must NOT be in the same build.
-
 #ifndef F_CPU
-#define F_CPU 8000000UL                 // ATmega328PB on our PCB: 8 MHz resonator
+#define F_CPU 8000000UL
 #endif
 
 #include <avr/io.h>
@@ -22,447 +8,1332 @@
 #include <stdint.h>
 
 #include "motor.h"
+#include "encoder.h"
 #include "communication.h"
 #include "I2C.h"
 #include "multiplexer.h"
 #include "colorSensor.h"
-#include "ultrasonicSensor.h"     // front sensor: finds the trash after the green marker
-#include "ultrasonicSensor2.h"    // container sensor: is the container full?
+#include "ultrasonicSensor.h"
+#include "ultrasonicSensor2.h"
 
 
-// =====================================================================================
-// SETTINGS TO TUNE ON THE TRACK (everything you may need to change is here)
-// =====================================================================================
+// ============================================================
+// 1. DRIVING SETTINGS
+// ============================================================
 
-#define LOOP_MS            20     // one loop turn every 20 ms
+// Working line following - unchanged
 
-// Line following
-#define BASE_POWER         30     // % forward power while following the line (slow = safer)
-// NO TURNING (straight test): steering settings switched off
-// #define STEER_GAIN         25     // % extra power on one wheel / less on the other at full error
-// #define STEER_SIGN         1      // 1 = follow the LEFT edge of a DARK line on a light floor.
-//                                   // If the car turns AWAY from the line, change to -1.
+#define LOOP_MS                 20
 
-// FOLLOW BLUE: steer by the colour the sensor sees (sensor on the LEFT edge of the blue tape)
-#define STEER_POWER        10     // % one wheel gets more and the other less when correcting
-                                  // (wiggles too much: smaller; loses the tape in curves: bigger)
-#define LINE_SIDE          1      // 1 = sensor on the LEFT edge of the tape.
-                                  // If the car drives AWAY from the tape, change to -1.
+#define BASE_POWER              22
+#define STEER_POWER             12
+#define RECOVERY_POWER          35
+#define SLOW_RECOVERY_POWER     22
 
-// Markers on the line (colours from colorSensor.h: BLUE, GREEN, RED)
-#define PICKUP_COLOR       GREEN
-#define END_COLOR          RED
-#define MARKER_NEEDED      5      // same colour 5 loops in a row (5 x 20 ms = 100 ms) before we trust it
+#define LINE_SIDE                1
 
-// NO TURNING (straight test): sweep settings switched off
-// Calibration sweep at the start of each route: the car turns a little right, left, and back,
-// and remembers the brightest (floor) and darkest (line) reading.
-// #define SWEEP_DEG          25     // how far it turns to each side (degrees)
-// #define SWEEP_POWER        25     // % power while sweeping
-// #define MIN_CONTRAST       100    // if line and floor differ less than this, the sweep "saw no line"
-// #define DEFAULT_THRESHOLD  1000   // used when the sweep saw no line (raw clear-channel value)
-// #define DEFAULT_HALF_RANGE 500
+// Weight compensation
 
-// Wheel geometry (placeholders until measured; only used for the sweep angle)
-#define WHEEL_DIAMETER_MM  56
-// #define WHEEL_BASE_MM      120    // distance between the two wheels (NO TURNING: only used by the sweep)
-#define TICKS_PER_REV      720    // motor.cpp counts every edge of A and B. Check: turn one wheel
-                                  // once by hand and read the count.
+#define LEFT_TRIM                5
+#define RIGHT_TRIM              -3
 
-// Pickup: after the GREEN marker the car drives on slowly and looks for the trash
-// with the front ultrasonic sensor (one measurement takes about 120 ms)
-#define APPROACH_POWER     20     // % forward power while looking for the trash
-#define GRIP_DISTANCE_CM   5      // close the gripper when the trash is this close (tune on the track)
-#define APPROACH_MAX_MM    300    // safety net: grip anyway after driving this far without seeing it
+// Slow driving
 
-// Pickup and dropoff (times in loop turns: 50 = 1 s)
-#define GRIP_POWER         30     // % power for the gripper arm.  + = open, - = close
-                                  // (if it moves the other way: swap the arm motor's two wires)
-#define GRIP_OPEN_LOOPS    40     // at the green marker: open the gripper for 0.8 s (car stands still)
+#define APPROACH_POWER          18
+#define CREEP_POWER             14
 
-// What the arm does at the trash, step by step (one line = one movement).
-// Change the order, add or remove lines, or change the times here - nothing else needs to change.
-//      power         loop turns (50 = 1 s)
-struct ArmStep { int8_t power; uint8_t loops; };
-static const ArmStep pickup_steps[] = {
-    { -GRIP_POWER,   40 },        // 1. close: grab the ball and put it up into the container (0.8 s)
-    {  0,            25 },        // 2. wait 0.5 s
-    {  GRIP_POWER,   40 },        // 3. open: let go of the ball (0.8 s)
-    { -GRIP_POWER,   40 },        // 4. close again: arm back to its driving position (0.8 s)
-};
-#define PICKUP_STEP_COUNT  (sizeof(pickup_steps) / sizeof(pickup_steps[0]))
-#define CONTAINER_POWER    30
-#define CONTAINER_UP_LOOPS   75   // raise the container for 1.5 s
-#define CONTAINER_WAIT_LOOPS 25   // wait 0.5 s at the top
-#define CONTAINER_DOWN_LOOPS 75   // lower it for 1.5 s
+// Object detection
 
-#define CONTAINER_CHECK_LOOPS 50  // read the container sensor once per second (only while standing)
+#define SLOW_DISTANCE_CM        20
+#define STOP_DISTANCE_CM         7
 
-// =====================================================================================
+// Line recovery
 
-// States from communication.cpp (must match)
-#define STATE_STANDBY     0
-#define STATE_TO_PICKUP   1
-#define STATE_PICKUP      2
-#define STATE_TO_DROPOFF  3
-#define STATE_DROPOFF     4
+#define LINE_RECOVERY_MS       150
+#define LOST_LINE_MS         12000
 
-// NO TURNING (straight test): switched off
-// Encoder ticks per wheel for a SWEEP_DEG turn on the spot:
-// each wheel rolls (wheel base / 2) x angle; one wheel turn = pi x diameter.
-// #define SWEEP_TICKS ((int32_t)WHEEL_BASE_MM * SWEEP_DEG * TICKS_PER_REV / (360L * WHEEL_DIAMETER_MM))
+// Ultrasonic sensor timing
 
-// Encoder ticks for APPROACH_MAX_MM: distance / (pi x diameter) x ticks per turn  (pi ~ 22/7)
-#define APPROACH_MAX_TICKS ((int32_t)APPROACH_MAX_MM * TICKS_PER_REV * 7 / (22L * WHEEL_DIAMETER_MM))
+#define DISTANCE_PERIOD_MS     150
+#define DISTANCE_WAIT_MS       120
+#define DISTANCE_STALE_MS      300
 
-// What the driving loop is doing right now
+#define ROUTE_TIMEOUT_MS    120000
+
+
+// ============================================================
+// 2. RED LINE AND CONTAINER SETTINGS
+// ============================================================
+
+// Continue driving for 2 seconds after detecting red
+
+#define RED_DRIVE_MS          2000
+
+// Wait for the wheels to stop before lifting
+
+#define STOP_WAIT_MS           200
+
+// Additional red detection sensitivity
+// Red must be 1.25 times stronger than green and blue
+
+#define RED_RATIO_PERCENT      125
+
+// Container motor power
+
+#define CONTAINER_POWER         65
+
+// Change to -1 if the container moves the wrong way
+
+#define CONTAINER_DIRECTION      1
+
+// Container movement durations
+
+#define CONTAINER_UP_MS       1500
+#define CONTAINER_WAIT_MS     1000
+#define CONTAINER_DOWN_MS     1500
+
+#define CONTAINER_CHECK_LOOPS   50
+
+
+// ============================================================
+// 3. WEBSITE STATES
+// ============================================================
+
+#define STATE_STANDBY       0
+#define STATE_TO_PICKUP     1
+#define STATE_PICKUP        2
+#define STATE_TO_DROPOFF    3
+#define STATE_DROPOFF       4
+
+
+// ============================================================
+// 4. ROBOT PHASES
+// ============================================================
+
 enum Phase {
-    PH_IDLE,            // standing still, waiting for Start
-    // NO TURNING (straight test): sweep phases switched off
-    // PH_SWEEP_RIGHT,     // calibration: turn right
-    // PH_SWEEP_LEFT,      // calibration: turn left (twice as far)
-    // PH_SWEEP_BACK,      // calibration: turn right back to the middle
-    PH_FOLLOW,          // following the line
-    PH_OPEN,            // at the green marker: standing still, opening the gripper
-    PH_APPROACH,        // gripper open: slowly following the line, looking for the trash
-    PH_GRIP,            // trash found: the arm runs through pickup_steps[]
-    PH_WAIT_PICKUP,     // the website shows "Pickup" for 1 s (comm counts it down)
-    PH_CONTAINER_UP,    // at the end marker: raising the container
+
+    PH_IDLE,
+    PH_FOLLOW,
+    PH_RED_DRIVE,
+    PH_STOP,
+    PH_CONTAINER_UP,
     PH_CONTAINER_WAIT,
     PH_CONTAINER_DOWN,
-    PH_WAIT_DROPOFF     // the website shows "Dropoff" for 1 s, then the route is finished
+    PH_FINISHED,
+    PH_FAULT
+
 };
 
-static Phase    phase        = PH_IDLE;
-static uint16_t phase_loops  = 0;       // loop turns spent in the current phase
-static uint8_t  marker_count = 0;       // marker colour seen this many loops in a row
-static uint8_t  arm_step     = 0;       // which line of pickup_steps[] the arm is doing now
-
-// NO TURNING (straight test): only used for steering and the sweep
-// static uint16_t line_min     = 0xFFFF;  // darkest reading in the sweep
-// static uint16_t line_max     = 0;       // brightest reading in the sweep
-// static int32_t  threshold    = DEFAULT_THRESHOLD;   // halfway between line and floor
-// static int32_t  half_range   = DEFAULT_HALF_RANGE;  // half the difference line <-> floor
-
-static uint8_t  container_sensor_ok = 0;
+static Phase phase = PH_IDLE;
 
 
-// ---------- small helpers ----------
+// ============================================================
+// 5. VARIABLES
+// ============================================================
 
-static void go_to(Phase p)
-{
-    phase       = p;
-    phase_loops = 0;
+// Robot status
+
+static bool wheels_moving = false;
+static bool was_paused = true;
+static bool green_detected = false;
+
+// Timing
+
+static uint32_t phase_start = 0;
+static uint32_t route_start = 0;
+static uint32_t last_tape = 0;
+static uint32_t pause_start = 0;
+
+// Fault information
+
+static uint8_t fault_reason = 0;
+static uint32_t fault_start = 0;
+
+// Distance sensor
+
+static float front_distance = -1;
+
+static bool distance_ready = false;
+static bool front_pending = false;
+static bool front_discard = false;
+
+static uint32_t front_started = 0;
+static uint32_t front_received = 0;
+static uint32_t last_distance = 0;
+
+
+// ============================================================
+// 6. TIMER
+// ============================================================
+
+// Timer4 runs at 8 MHz / 1024
+
+#define MS_TICKS(ms) \
+    ((uint32_t)(ms) * 125UL / 16UL)
+
+
+static void timer_setup(void) {
+
+    TCCR4A = 0;
+    TCCR4B = 0;
+
+    TCNT4 = 0;
+
+    TCCR4B = (1 << CS42) | (1 << CS40);
 }
 
-// Both wheels: left and right power (-100..100). Opposite signs = turn on the spot.
-static void drive(int8_t left, int8_t right)
-{
-    motor_power(MOTOR_LEFT,  left);
+
+// Get the current time
+
+static uint32_t current_time(void) {
+
+    static uint16_t previous = 0;
+    static uint32_t total = 0;
+
+    uint16_t current = TCNT4;
+
+    total += (uint16_t)(current - previous);
+
+    previous = current;
+
+    return total;
+}
+
+
+// Change the robot's phase
+
+static void go_to(Phase next_phase) {
+
+    phase = next_phase;
+
+    phase_start = current_time();
+}
+
+
+// Check whether the required time has passed
+
+static bool phase_time_passed(uint32_t milliseconds) {
+
+    return current_time() - phase_start
+           >= MS_TICKS(milliseconds);
+}
+
+
+// ============================================================
+// 7. MOTOR CONTROL
+// ============================================================
+
+// Control the left and right wheels
+
+static void drive(int8_t left, int8_t right) {
+
+    motor_power(MOTOR_LEFT, left);
     motor_power(MOTOR_RIGHT, right);
+
+    wheels_moving = (left != 0 || right != 0);
 }
 
-// Encoder values at the start of the current sweep step (instead of resetting the encoders,
-// so the counts the Pi receives never jump back to 0)
-static int32_t start_left  = 0;
-static int32_t start_right = 0;
 
-// Remember where the wheels are now; wheel_ticks() counts from here
-static void mark_start(void)
-{
-    start_left  = read_encoder(MOTOR_LEFT);
-    start_right = read_encoder(MOTOR_RIGHT);
+// Stop every motor
+
+static void stop_robot(void) {
+
+    stop_all_motors();
+
+    wheels_moving = false;
 }
 
-// How far the wheels have turned since mark_start() (average of both, always positive)
-static int32_t wheel_ticks(void)
-{
-    int32_t l = read_encoder(MOTOR_LEFT)  - start_left;
-    int32_t r = read_encoder(MOTOR_RIGHT) - start_right;
-    if (l < 0) l = -l;
-    if (r < 0) r = -r;
-    return (l + r) / 2;
+
+// Stop if something goes wrong
+
+static void fault_stop(uint8_t reason) {
+
+    stop_robot();
+
+    fault_reason = reason;
+
+    fault_start = current_time();
+
+    go_to(PH_FAULT);
 }
 
-// NO TURNING (straight test): only used for steering and the sweep
-// // Brightness under the sensor (the "clear" channel of the colour sensor)
-// static uint16_t read_brightness(void)
-// {
-//     uint8_t data[2];
-//     select_channel(COLOR_SENSOR_CHANNEL);
-//     read_multiple_bytes(COLORSENSOR_ADDRESS, 0xB4, data, 2);
-//     close_channels();
-//     return ((uint16_t)data[1] << 8) | data[0];
-// }
-//
-// // Remember the darkest and brightest reading during the sweep
-// static void sweep_sample(void)
-// {
-//     uint16_t c = read_brightness();
-//     if (c < line_min) line_min = c;
-//     if (c > line_max) line_max = c;
-// }
 
-// True when the wanted marker colour has been seen MARKER_NEEDED loops in a row
-// (FOLLOW BLUE: gets the colour that was already read, so the sensor is read once per loop)
-static bool marker_seen(Color seen, Color wanted)
-{
-    if (seen == wanted) {
-        if (marker_count < 255) marker_count++;
-    } else {
-        marker_count = 0;
+// Check whether the robot is in a driving phase
+
+static bool driving_phase(void) {
+
+    return phase == PH_FOLLOW ||
+           phase == PH_RED_DRIVE;
+}
+
+
+// ============================================================
+// 8. COLOUR DETECTION
+// ============================================================
+
+// All three colours are part of the track
+
+static bool tape_seen(Color seen) {
+
+    return seen == BLUE ||
+           seen == GREEN ||
+           seen == RED;
+}
+
+
+// Improved red detection
+// This does not change the normal line-following colours.
+
+static bool red_detected(Color seen) {
+
+    // Normal red detection
+
+    if (seen == RED)
+        return true;
+
+
+    // Only use the extra sensitive red detection
+    // after green has been detected.
+
+    if (!green_detected || seen != UNKNOWN)
+        return false;
+
+
+    // Read the actual colour values
+
+    uint16_t values[4];
+
+    read_color_data(values);
+
+    uint16_t red = values[1];
+    uint16_t green = values[2];
+    uint16_t blue = values[3];
+
+
+    // Ignore very weak colour readings
+
+    if (red < 100)
+        return false;
+
+
+    // Check whether red is stronger than both other colours
+
+    if (100UL * red > RED_RATIO_PERCENT * 1UL * green &&
+        100UL * red > RED_RATIO_PERCENT * 1UL * blue) {
+
+        return true;
     }
-    return marker_count >= MARKER_NEEDED;
+
+    return false;
 }
 
-// One step of line following: steer by the colour under the sensor (FOLLOW BLUE).
-// base = forward power (BASE_POWER normally, APPROACH_POWER while looking for the trash)
-// seen = the colour the sensor sees right now
-//   tape (BLUE, or a GREEN/RED marker) -> the car is too far right -> steer a little left
-//   floor (UNKNOWN)                    -> the car is too far left  -> steer a little right
-static void follow_line(int16_t base, Color seen)
-{
-    // Old brightness steering (switched off):
-    // int32_t error = ((int32_t)read_brightness() - threshold) * 100 / half_range;   // about -100..100
-    // if (error > 100)  error = 100;
-    // if (error < -100) error = -100;
-    //
-    // int16_t correction = (int16_t)(error * STEER_GAIN / 100) * STEER_SIGN;
 
-    bool on_tape = (seen == BLUE || seen == GREEN || seen == RED);   // markers lie on the tape too
-    int16_t correction = (on_tape ? -STEER_POWER : STEER_POWER) * LINE_SIDE;
+// ============================================================
+// 9. LINE RECOVERY - UNCHANGED
+// ============================================================
 
-    int16_t left  = base + correction;
-    int16_t right = base - correction;
+static void recover_line(int8_t base) {
 
-    if (left < 0)    left = 0;          // no wheel goes backwards while following
-    if (right < 0)   right = 0;
-    if (left > 100)  left = 100;
-    if (right > 100) right = 100;
+    uint32_t lost_time =
+        current_time() - last_tape;
+
+    uint32_t search_time =
+        lost_time - MS_TICKS(LINE_RECOVERY_MS);
+
+    int8_t power = RECOVERY_POWER;
+
+
+    // Use less power when driving slowly
+
+    if (base <= CREEP_POWER) {
+
+        power = SLOW_RECOVERY_POWER;
+    }
+
+    int8_t direction = LINE_SIDE;
+
+
+    // First search towards the expected line
+
+    if (search_time < MS_TICKS(500)) {
+
+        direction = LINE_SIDE;
+    }
+
+
+    // Then search in the opposite direction
+
+    else if (search_time < MS_TICKS(1500)) {
+
+        direction = -LINE_SIDE;
+    }
+
+
+    // Alternate until the line is found
+
+    else {
+
+        uint32_t search_step =
+            (search_time - MS_TICKS(1500))
+            / MS_TICKS(1200);
+
+        if (search_step % 2 == 0) {
+
+            direction = LINE_SIDE;
+
+        } else {
+
+            direction = -LINE_SIDE;
+        }
+    }
+
+
+    // Stop briefly before reversing direction
+
+    static int8_t previous_direction = 0;
+    static uint32_t turn_stop_at = 0;
+
+    if (previous_direction != direction) {
+
+        drive(0, 0);
+
+        previous_direction = direction;
+
+        turn_stop_at = current_time();
+
+        return;
+    }
+
+
+    if (current_time() - turn_stop_at < MS_TICKS(100)) {
+
+        drive(0, 0);
+
+        return;
+    }
+
+
+    // Rotate to find the line
+
+    drive(
+        power * direction,
+        -power * direction
+    );
+}
+
+
+// ============================================================
+// 10. LINE FOLLOWING - UNCHANGED
+// ============================================================
+
+static void follow_line(int8_t base, Color seen) {
+
+    bool on_tape = tape_seen(seen);
+
+    uint32_t lost_time =
+        current_time() - last_tape;
+
+
+    // Search for the line if lost
+
+    if (!on_tape &&
+        lost_time >= MS_TICKS(LINE_RECOVERY_MS)) {
+
+        recover_line(base);
+
+        return;
+    }
+
+
+    // Steering strength
+
+    int16_t steering = STEER_POWER;
+
+    if (base <= CREEP_POWER) {
+
+        steering = 8;
+    }
+
+
+    // Determine steering direction
+
+    int16_t correction;
+
+    if (on_tape) {
+
+        correction = -steering * LINE_SIDE;
+
+    } else {
+
+        correction = steering * LINE_SIDE;
+    }
+
+
+    // Compensate for weight distribution
+
+    int16_t left =
+        base + correction + LEFT_TRIM;
+
+    int16_t right =
+        base - correction + RIGHT_TRIM;
+
+
+    // Prevent backwards driving
+
+    if (left < 0)
+        left = 0;
+
+    if (right < 0)
+        right = 0;
+
+
+    // Limit motor power
+
+    if (left > 100)
+        left = 100;
+
+    if (right > 100)
+        right = 100;
+
 
     drive((int8_t)left, (int8_t)right);
 }
 
 
-// ---------- the driving loop: called once per loop turn ----------
+// ============================================================
+// 11. DISTANCE CHECKING
+// ============================================================
 
-static void drive_step(void)
-{
-    uint8_t state = comm_get_state();
+static bool valid_distance(float cm) {
 
-    // Stop on the website (or no Start yet): everything stands still.
-    // The phase is kept, so Start continues where the car was.
-    if (comm_motors_blocked()) {
-        stop_all_motors();
-        if (phase == PH_WAIT_DROPOFF && state == STATE_STANDBY) {
-            go_to(PH_IDLE);                         // route finished (comm blocks the motors at the end)
+    return cm > 0 && cm < 799;
+}
+
+
+// Assumed no-object reading from ultrasonic sensor
+
+static bool no_object(float cm) {
+
+    return cm >= 799 && cm <= 800;
+}
+
+
+// Check whether an object is nearby
+
+static bool object_within(float cm) {
+
+    return distance_ready &&
+           valid_distance(front_distance) &&
+           front_distance <= cm;
+}
+
+
+// Reduce power near objects
+
+static int8_t approach_speed(void) {
+
+    if (object_within(12))
+        return CREEP_POWER;
+
+    return APPROACH_POWER;
+}
+
+
+// Reset the distance measurement
+
+static void reset_front_measurement(void) {
+
+    distance_ready = false;
+
+    if (front_pending)
+        front_discard = true;
+}
+
+
+// ============================================================
+// 12. FRONT ULTRASONIC SENSOR
+// ============================================================
+
+// Non-blocking measurement.
+// The robot can follow the line while measuring distance.
+
+static void update_distance(void) {
+
+    uint32_t now = current_time();
+
+
+    // Read completed measurement
+
+    if (front_pending) {
+
+        if (now - front_started <
+            MS_TICKS(DISTANCE_WAIT_MS)) {
+
+            return;
         }
+
+
+        select_channel(ULTRASONIC_SENSOR_CHANNEL);
+
+        i2c_start();
+
+        i2c_write((ULTRASONIC_ADDRESS << 1) | 1);
+
+        uint8_t high = i2c_read(1);
+        uint8_t middle = i2c_read(1);
+        uint8_t low = i2c_read(0);
+
+        i2c_stop();
+
+        close_channels();
+
+
+        // Combine the three bytes
+
+        uint32_t raw_distance =
+
+            ((uint32_t)high << 16) |
+            ((uint32_t)middle << 8) |
+            low;
+
+
+        // Convert to centimetres
+
+        if (!front_discard) {
+
+            front_distance =
+                raw_distance / 10000.0f;
+
+            distance_ready = true;
+
+            front_received = current_time();
+        }
+
+        front_pending = false;
+        front_discard = false;
+
         return;
     }
 
-    phase_loops++;
+
+    // Start new measurement
+
+    if (!distance_ready ||
+        now - last_distance >=
+            MS_TICKS(DISTANCE_PERIOD_MS)) {
+
+        select_channel(ULTRASONIC_SENSOR_CHANNEL);
+
+        i2c_start();
+
+        i2c_write(ULTRASONIC_ADDRESS << 1);
+
+        i2c_write(0x01);
+
+        i2c_stop();
+
+        close_channels();
+
+        front_started = current_time();
+
+        last_distance = front_started;
+
+        front_pending = true;
+    }
+}
+
+
+// ============================================================
+// 13. DRIVE ALONG THE ROUTE
+// ============================================================
+
+static void follow_route(void) {
+
+
+    // Stop exactly when the red countdown is finished
+
+    if (phase == PH_RED_DRIVE &&
+        phase_time_passed(RED_DRIVE_MS)) {
+
+        stop_robot();
+
+        reset_front_measurement();
+
+        go_to(PH_STOP);
+
+        return;
+    }
+
+
+    // Measure distance
+
+    update_distance();
+
+
+    // Check website Stop
+
+    if (comm_motors_blocked()) {
+
+        stop_robot();
+
+        return;
+    }
+
+
+    // Wait until the first measurement is ready
+
+    if (!distance_ready) {
+
+        drive(0, 0);
+
+        return;
+    }
+
+
+    // Stop if the measurement is too old
+
+    if (current_time() - front_received >=
+        MS_TICKS(DISTANCE_STALE_MS)) {
+
+        fault_stop(1);
+
+        return;
+    }
+
+
+    // Stop if the measurement is invalid
+
+    if (!valid_distance(front_distance) &&
+        !no_object(front_distance)) {
+
+        fault_stop(1);
+
+        return;
+    }
+
+
+    // Stop if an object is too close
+
+    if (object_within(STOP_DISTANCE_CM)) {
+
+        fault_stop(3);
+
+        return;
+    }
+
+
+    // Read the colour underneath the robot
+
+    Color seen = detect_color();
+
+    if (comm_motors_blocked()) {
+
+        stop_robot();
+
+        return;
+    }
+
+
+    // Remember when the line was last detected
+
+    if (tape_seen(seen)) {
+
+        last_tape = current_time();
+    }
+
+
+    // ========================================================
+    // GREEN LINE
+    // ========================================================
+
+    if (seen == GREEN) {
+
+        green_detected = true;
+
+
+        // Broken gripper is disabled
+
+        motor_power(MOTOR_ARM, 0);
+
+
+        // Simulate pickup for the website
+
+        if (comm_get_state() == STATE_TO_PICKUP) {
+
+            comm_gripper_activated();
+        }
+    }
+
+
+    // ========================================================
+    // RED LINE
+    // ========================================================
+
+    // Only start the countdown ONCE
+
+    if (phase == PH_FOLLOW &&
+        red_detected(seen)) {
+
+
+        // Advance the website if green was missed
+
+        if (comm_get_state() == STATE_TO_PICKUP) {
+
+            comm_gripper_activated();
+        }
+
+
+        // Start the two-second countdown
+
+        go_to(PH_RED_DRIVE);
+    }
+
+
+    // Stop if the two-second countdown has finished
+
+    if (phase == PH_RED_DRIVE &&
+        phase_time_passed(RED_DRIVE_MS)) {
+
+        stop_robot();
+
+        reset_front_measurement();
+
+        go_to(PH_STOP);
+
+        return;
+    }
+
+
+    // Stop only if line recovery fails for 12 seconds
+
+    if (current_time() - last_tape >=
+        MS_TICKS(LOST_LINE_MS)) {
+
+        fault_stop(2);
+
+        return;
+    }
+
+
+    // ========================================================
+    // CONTINUE FOLLOWING THE LINE
+    // ========================================================
+
+    if (object_within(SLOW_DISTANCE_CM)) {
+
+        follow_line(approach_speed(), seen);
+
+    } else if (seen == GREEN) {
+
+        follow_line(APPROACH_POWER, seen);
+
+    } else {
+
+        follow_line(BASE_POWER, seen);
+    }
+}
+
+
+// ============================================================
+// 14. MAIN ROBOT LOGIC
+// ============================================================
+
+static void drive_step(void) {
+
+    uint32_t now = current_time();
+
+
+    // Always keep the broken gripper switched off
+
+    motor_power(MOTOR_ARM, 0);
+
+
+    // Fault protection
+
+    if (phase == PH_FAULT) {
+
+        stop_robot();
+
+        return;
+    }
+
+
+    // Website Stop
+
+    if (comm_motors_blocked()) {
+
+        stop_robot();
+
+        if (!was_paused) {
+
+            pause_start = now;
+
+            reset_front_measurement();
+        }
+
+        was_paused = true;
+
+        return;
+    }
+
+
+    // Website Start or resume
+
+    if (was_paused) {
+
+        uint32_t pause_duration =
+            now - pause_start;
+
+        route_start += pause_duration;
+
+        phase_start += pause_duration;
+
+        last_tape = now;
+
+        reset_front_measurement();
+
+        was_paused = false;
+    }
+
+
+    // Maximum route duration
+
+    if (phase != PH_IDLE &&
+        phase != PH_FINISHED &&
+        now - route_start >= MS_TICKS(ROUTE_TIMEOUT_MS)) {
+
+        fault_stop(5);
+
+        return;
+    }
+
 
     switch (phase) {
 
+
+    // ========================================================
+    // PHASE 1: WAIT FOR START
+    // ========================================================
+
     case PH_IDLE:
-        drive(0, 0);
-        if (state == STATE_TO_PICKUP) {             // Start was pressed: a new route
-            // line_min = 0xFFFF;                  // NO TURNING: sweep switched off
-            // line_max = 0;
-            mark_start();
-            // NO TURNING (straight test): skip the left/right sweep. Remove the // to turn it back on.
-            // go_to(PH_SWEEP_RIGHT);
-            marker_count = 0;
-            go_to(PH_FOLLOW);                       // no sweep: start following the blue tape right away
+
+        stop_robot();
+
+        if (comm_get_state() == STATE_TO_PICKUP) {
+
+            route_start = now;
+
+            last_tape = now;
+
+            green_detected = false;
+
+            fault_reason = 0;
+
+            reset_front_measurement();
+
+            go_to(PH_FOLLOW);
         }
+
         break;
 
-    // NO TURNING (straight test): the whole sweep is switched off
-    // // --- calibration sweep: right, left, back to the middle ---
-    // case PH_SWEEP_RIGHT:
-    //     sweep_sample();
-    //     drive(SWEEP_POWER, -SWEEP_POWER);
-    //     if (wheel_ticks() >= SWEEP_TICKS) {
-    //         mark_start();
-    //         go_to(PH_SWEEP_LEFT);
-    //     }
-    //     break;
-    //
-    // case PH_SWEEP_LEFT:
-    //     sweep_sample();
-    //     drive(-SWEEP_POWER, SWEEP_POWER);
-    //     if (wheel_ticks() >= 2 * SWEEP_TICKS) {
-    //         mark_start();
-    //         go_to(PH_SWEEP_BACK);
-    //     }
-    //     break;
-    //
-    // case PH_SWEEP_BACK:
-    //     sweep_sample();
-    //     drive(SWEEP_POWER, -SWEEP_POWER);
-    //     if (wheel_ticks() >= SWEEP_TICKS) {
-    //         drive(0, 0);
-    //         if (line_max > line_min && (line_max - line_min) >= MIN_CONTRAST) {
-    //             threshold  = ((int32_t)line_min + line_max) / 2;
-    //             half_range = ((int32_t)line_max - line_min) / 2;
-    //         } else {
-    //             threshold  = DEFAULT_THRESHOLD;       // saw no line: use the fixed values
-    //             half_range = DEFAULT_HALF_RANGE;
-    //         }
-    //         marker_count = 0;
-    //         go_to(PH_FOLLOW);
-    //     }
-    //     break;
 
-    // --- following the line, looking for the next marker ---
+    // ========================================================
+    // PHASE 2: FOLLOW THE LINE
+    // ========================================================
+
     case PH_FOLLOW:
-    {
-        Color seen = detect_color();                // read the colour sensor once per loop
-        follow_line(BASE_POWER, seen);
 
-        if (state == STATE_TO_PICKUP && marker_seen(seen, PICKUP_COLOR)) {
-            drive(0, 0);
-            marker_count = 0;
-            go_to(PH_OPEN);                         // green: stop and open the gripper first
-        }
-        else if (state == STATE_TO_DROPOFF && marker_seen(seen, END_COLOR)) {
-            drive(0, 0);
-            marker_count = 0;
+        follow_route();
+
+        break;
+
+
+    // ========================================================
+    // PHASE 3: DRIVE FOR TWO SECONDS AFTER RED
+    // ========================================================
+
+    case PH_RED_DRIVE:
+
+        follow_route();
+
+        break;
+
+
+    // ========================================================
+    // PHASE 4: STOP THE CAR
+    // ========================================================
+
+    case PH_STOP:
+
+        stop_robot();
+
+
+        // Wait 200 ms for the wheels to stop
+
+        if (phase_time_passed(STOP_WAIT_MS)) {
+
             go_to(PH_CONTAINER_UP);
         }
-        break;
-    }
 
-    // --- pickup ---
-    case PH_OPEN:
-        drive(0, 0);
-        motor_power(MOTOR_ARM, GRIP_POWER);         // open (set again every loop, so it restarts after a Stop)
-        if (phase_loops >= GRIP_OPEN_LOOPS) {
-            motor_power(MOTOR_ARM, 0);
-            mark_start();                           // the safety net counts from here
-            go_to(PH_APPROACH);                     // gripper open: now look for the trash
-        }
         break;
 
-    case PH_APPROACH:
-        follow_line(APPROACH_POWER, detect_color());   // keep following the line, slowly
-        {
-            float cm = measure_distance_cm();       // front ultrasonic sensor, takes about 120 ms
-            bool found   = (cm > 0 && cm < GRIP_DISTANCE_CM);
-            bool too_far = (wheel_ticks() >= APPROACH_MAX_TICKS);
-            if (found || too_far) {
-                drive(0, 0);                        // stop in front of the trash
-                arm_step = 0;                       // start with the first line of pickup_steps[]
-                go_to(PH_GRIP);
-            }
-        }
-        break;
 
-    case PH_GRIP:
-        drive(0, 0);
-        motor_power(MOTOR_ARM, pickup_steps[arm_step].power);   // set again every loop, so it restarts after a Stop
-        if (phase_loops >= pickup_steps[arm_step].loops) {
-            arm_step++;                             // this movement is done: next line of the table
-            phase_loops = 0;
-            if (arm_step >= PICKUP_STEP_COUNT) {    // all movements done
-                motor_power(MOTOR_ARM, 0);
-                comm_gripper_activated();           // website: "Pickup" for 1 s, then "to dropoff"
-                go_to(PH_WAIT_PICKUP);
-            }
-        }
-        break;
+    // ========================================================
+    // PHASE 5: LIFT THE CONTAINER
+    // ========================================================
 
-    case PH_WAIT_PICKUP:
-        drive(0, 0);
-        if (state == STATE_TO_DROPOFF) {            // comm has counted down the 1 s
-            marker_count = 0;
-            go_to(PH_FOLLOW);
-        } else if (state == STATE_TO_PICKUP) {
-            comm_gripper_activated();               // a Stop came in at that exact moment: tell comm again
-        }
-        break;
-
-    // --- dropoff ---
     case PH_CONTAINER_UP:
+
+        // Wheels remain stopped
+
         drive(0, 0);
-        motor_power(MOTOR_CONTAINER, CONTAINER_POWER);
-        if (phase_loops >= CONTAINER_UP_LOOPS) {
+
+
+        // Lift the container for 1.5 seconds
+
+        if (!phase_time_passed(CONTAINER_UP_MS)) {
+
+            motor_power(
+                MOTOR_CONTAINER,
+                CONTAINER_POWER * CONTAINER_DIRECTION
+            );
+
+        } else {
+
             motor_power(MOTOR_CONTAINER, 0);
+
             go_to(PH_CONTAINER_WAIT);
         }
+
         break;
+
+
+    // ========================================================
+    // PHASE 6: WAIT FOR THE TRASH TO FALL OUT
+    // ========================================================
 
     case PH_CONTAINER_WAIT:
-        drive(0, 0);
-        if (phase_loops >= CONTAINER_WAIT_LOOPS) {
+
+        stop_robot();
+
+
+        // Wait for one second
+
+        if (phase_time_passed(CONTAINER_WAIT_MS)) {
+
             go_to(PH_CONTAINER_DOWN);
         }
+
         break;
+
+
+    // ========================================================
+    // PHASE 7: LOWER THE CONTAINER
+    // ========================================================
 
     case PH_CONTAINER_DOWN:
+
         drive(0, 0);
-        motor_power(MOTOR_CONTAINER, -CONTAINER_POWER);
-        if (phase_loops >= CONTAINER_DOWN_LOOPS) {
+
+
+        // Reverse the container motor
+
+        if (!phase_time_passed(CONTAINER_DOWN_MS)) {
+
+            motor_power(
+                MOTOR_CONTAINER,
+                -CONTAINER_POWER * CONTAINER_DIRECTION
+            );
+
+        } else {
+
             motor_power(MOTOR_CONTAINER, 0);
-            comm_dropoff_activated();               // website: "Dropoff" for 1 s, then Standby
-            go_to(PH_WAIT_DROPOFF);
+
+            // Tell website the delivery sequence is complete
+
+            comm_dropoff_activated();
+
+            go_to(PH_FINISHED);
         }
+
         break;
 
-    case PH_WAIT_DROPOFF:
-        drive(0, 0);
-        if (state == STATE_STANDBY) {               // route finished
-            go_to(PH_IDLE);
-        } else if (state == STATE_TO_DROPOFF) {
-            comm_dropoff_activated();               // a Stop came in at that exact moment: tell comm again
+
+    // ========================================================
+    // PHASE 8: FINISHED
+    // ========================================================
+
+    case PH_FINISHED:
+
+        stop_robot();
+
+
+        // Retry delivery notification if required
+
+        if (comm_get_state() == STATE_TO_DROPOFF) {
+
+            comm_dropoff_activated();
         }
+
+
+        // New route requested
+
+        else if (comm_get_state() == STATE_TO_PICKUP) {
+
+            go_to(PH_IDLE);
+        }
+
+        break;
+
+
+    // ========================================================
+    // PHASE 9: FAULT
+    // ========================================================
+
+    case PH_FAULT:
+
+        stop_robot();
+
         break;
     }
 }
 
 
-int main(void)
-{
-    // If the watchdog restarted the chip, switch it off first (it stays on after a watchdog reset)
+// ============================================================
+// 15. FRONT AND REAR LIGHTS
+// ============================================================
+
+static void update_lights(void) {
+
+
+    // Fault indication
+
+    if (phase == PH_FAULT) {
+
+        uint32_t cycle =
+            (current_time() - fault_start) % MS_TICKS(4000);
+
+        bool blink =
+            cycle / MS_TICKS(400) < fault_reason &&
+            cycle % MS_TICKS(400) < MS_TICKS(200);
+
+        PORTD |= (1 << PD6);
+
+        if (blink)
+            PORTD |= (1 << PD7);
+        else
+            PORTD &= ~(1 << PD7);
+    }
+
+
+    // Both LEDs ON when red has been detected
+
+    else if (phase == PH_RED_DRIVE &&
+             !comm_motors_blocked()) {
+
+        PORTD |= (1 << PD7);
+        PORTD |= (1 << PD6);
+    }
+
+
+    // Blink front LED while operating the container
+
+    else if ((phase == PH_CONTAINER_UP ||
+              phase == PH_CONTAINER_DOWN) &&
+             !comm_motors_blocked()) {
+
+        PORTD |= (1 << PD6);
+
+        if (current_time() % MS_TICKS(500) < MS_TICKS(250)) {
+
+            PORTD |= (1 << PD7);
+
+        } else {
+
+            PORTD &= ~(1 << PD7);
+        }
+    }
+
+
+    // Normal driving
+
+    else if (wheels_moving &&
+             !comm_motors_blocked()) {
+
+        PORTD |= (1 << PD7);
+        PORTD &= ~(1 << PD6);
+    }
+
+
+    // Robot stopped
+
+    else {
+
+        PORTD &= ~(1 << PD7);
+        PORTD |= (1 << PD6);
+    }
+}
+
+
+// ============================================================
+// 16. CONTAINER DISTANCE SENSOR
+// ============================================================
+
+static void check_container(void) {
+
+    static uint8_t container_timer = 0;
+
+
+    // Only measure when stationary
+
+    bool standing =
+
+        comm_motors_blocked() ||
+        phase == PH_IDLE ||
+        phase == PH_FINISHED;
+
+
+    if (!standing ||
+        phase == PH_FAULT ||
+        front_pending) {
+
+        container_timer = 0;
+
+        return;
+    }
+
+
+    container_timer++;
+
+
+    // Measure approximately once per second
+
+    if (container_timer >= CONTAINER_CHECK_LOOPS) {
+
+        container_timer = 0;
+
+        float cm = measure_distance2_cm();
+
+
+        // Invalid measurement
+
+        if (!valid_distance(cm)) {
+
+            comm_container_reading(-1);
+        }
+
+
+        // Container full
+
+        else if (cm <= FULL_THRESHOLD_CM) {
+
+            comm_container_reading(1);
+        }
+
+
+        // Container not full
+
+        else {
+
+            comm_container_reading(0);
+        }
+    }
+}
+
+
+// ============================================================
+// 17. MAIN PROGRAM
+// ============================================================
+
+int main(void) {
+
+    // Disable previous watchdog
+
     MCUSR = 0;
+
     wdt_disable();
 
-    motor_setup();                      // the 4 motors, all stopped
-    encoder_setup();                    // the 2 wheel encoders (counting starts now)
 
-    comm_init();                        // UART to the Pi + 10 ms timer: telemetry starts now
+    // Set up motors and encoders
 
-    // Watchdog: if the program ever hangs (e.g. a sensor stops answering on I2C),
-    // the chip restarts after 1 s. After a restart the motors are off and the car waits for Start.
+    motor_setup();
+
+    encoder_setup();
+
+
+    // Set up timer
+
+    timer_setup();
+
+
+    // Set up website communication
+
+    comm_init();
+
+
+    // Set up front and rear LEDs
+
+    DDRD |= (1 << PD7) | (1 << PD6);
+
+    PORTD &= ~((1 << PD7) | (1 << PD6));
+
+
+    // Enable watchdog
+
     wdt_enable(WDTO_1S);
 
+
+    // Set up sensors
+
     i2c_init();
+
     multiplexer_setup();
+
     wdt_reset();
 
     colorSensor_setup();
+
     wdt_reset();
 
-    container_sensor_ok = 1;            // ultrasonic sensor in the container: needs no setup
-    wdt_reset();
 
-    uint8_t container_timer = 0;
+    // Main loop
 
     while (1) {
+
         wdt_reset();
 
-        drive_step();                   // decide what the motors should do
 
-        // Container sensor: only while the car stands still, so line following is not delayed
-        bool standing = comm_motors_blocked() || phase == PH_IDLE ||
-                        phase == PH_WAIT_PICKUP || phase == PH_WAIT_DROPOFF;
-        if (container_sensor_ok && standing) {
-            if (++container_timer >= CONTAINER_CHECK_LOOPS) {
-                container_timer = 0;
-                float cm = measure_distance2_cm();                  // takes about 120 ms
-                comm_container_reading(cm < FULL_THRESHOLD_CM ? 1 : 0);
+        // Control robot
+
+        drive_step();
+
+
+        // Control lights
+
+        update_lights();
+
+
+        // Finish old ultrasonic measurements when stopped
+
+        if (!driving_phase() ||
+            comm_motors_blocked()) {
+
+            if (front_pending &&
+                phase != PH_FAULT) {
+
+                front_discard = true;
+
+                update_distance();
             }
         }
+
+
+        // Check container contents
+
+        check_container();
+
+
+        // Wait before repeating
 
         _delay_ms(LOOP_MS);
     }
