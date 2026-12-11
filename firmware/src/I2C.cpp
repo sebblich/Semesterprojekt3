@@ -1,7 +1,7 @@
 #include "i2c.h"
 #include <avr/io.h>
 
-void i2c_init(void) {
+void i2c_setup(void) {
 
     TWSR1 = 0;
     TWBR1 = ((F_CPU / 100000UL) - 16) / 2;

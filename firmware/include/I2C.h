@@ -2,13 +2,17 @@
 #define I2C_H
 
 #ifndef F_CPU
+<<<<<<< Updated upstream
 #define F_CPU 16000000UL
+=======
+#define F_CPU 8000000UL   // ATmega328PB on our PCB: 8 MHz
+>>>>>>> Stashed changes
 #endif
 
 #include <stdint.h>
 
 /* Basic I2C communication */
-void i2c_init(void);
+void i2c_setup(void);
 void i2c_start(void);
 void i2c_stop(void);
 void i2c_write(uint8_t data);
